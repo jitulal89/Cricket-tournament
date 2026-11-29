@@ -1,0 +1,25 @@
+V13.30 — Player self-rating and maximum bid reserve
+
+Files:
+- register.html: mandatory Player Rated dropdown (Excellent, Good, Average, New), stores players.player_rating.
+- index-updated.html: same dropdown and registration insert update for the alternate SPA registration route; uses generated player UUID to avoid selecting the inserted row.
+- public-auction.html: rating in registered/current-player profiles and public team dashboard; captain page remains read-only.
+- captain-auction.html: rating in registered/current player profiles and team roster; shows captain maximum bid.
+- admin-auction.html: rating in current, sold and unsold player profiles; shows max bid for each team and selected admin team.
+- players.html and admin-player-profiles.html: show player self-rating in player list/profile manager.
+- V13.30-PLAYER-RATING-AND-MAX-BID.sql: adds player_rating, updates public registered-player RPC, and enforces max bid in captain/admin bid RPCs.
+
+Maximum bid formula:
+Maximum bid for the current player = remaining purse - (number of other unfilled auction slots × current category minimum bid).
+Squad size includes captain. Example: purse 1100, squad size 11 (captain + 10 auction purchases), minimum 100 => first-player maximum 200. If bought at 150, purse becomes 950 and 9 auction slots remain => next maximum 150.
+
+Deployment:
+1. Run V13.30-PLAYER-RATING-AND-MAX-BID.sql in Supabase SQL Editor.
+2. Replace the listed HTML files in GitHub Pages.
+3. If your deployed registration page is register.html, replace that file. If you use the alternate index-updated.html SPA route, replace that file too.
+4. Commit/push and refresh.
+
+Validation:
+- Inline JavaScript syntax checked for all 7 HTML files.
+- Max bid example verified: 200 first, 150 after purchase at 150.
+- Live Supabase SQL/runtime not tested in this environment.

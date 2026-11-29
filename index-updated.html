@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Cricket Tournament Platform</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    *{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f5f7fb;color:#172033}
+    a{color:inherit}.top{background:#111827;color:#fff;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;gap:12px;position:sticky;top:0;z-index:5}
+    .brand{font-weight:800;font-size:20px}.nav{display:flex;gap:8px;flex-wrap:wrap}.nav button{background:transparent;color:#fff;border:1px solid #ffffff33;padding:8px 12px;border-radius:9px}
+    main{max-width:1100px;margin:auto;padding:28px 16px}.hero{background:linear-gradient(135deg,#111827,#26354d);color:#fff;border-radius:20px;padding:42px 26px;margin-bottom:24px}
+    h1{font-size:clamp(32px,6vw,56px);margin:0 0 12px}.hero p{font-size:18px;color:#d1d5db;max-width:680px}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}.card{background:#fff;border:1px solid #e5e7eb;border-radius:16px;padding:20px;box-shadow:0 5px 20px #00000008}
+    .card h2,.card h3{margin-top:0}.btn{border:0;border-radius:10px;padding:11px 16px;background:#2563eb;color:#fff;font-weight:700;cursor:pointer}.btn.secondary{background:#e5e7eb;color:#111827}.btn.danger{background:#dc2626}.btn:disabled{opacity:.5}
+    input,select,textarea{width:100%;padding:12px;border:1px solid #d1d5db;border-radius:9px;margin:6px 0 14px;background:#fff;font:inherit}label{font-weight:650;font-size:14px}
+    .muted{color:#667085}.msg{padding:12px;border-radius:10px;margin:12px 0;display:none}.msg.ok{display:block;background:#ecfdf3;color:#166534}.msg.err{display:block;background:#fef2f2;color:#991b1b}
+    .logo{width:72px;height:72px;object-fit:contain;border-radius:12px;background:#f3f4f6}.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.hidden{display:none!important}
+    .stat{font-size:30px;font-weight:800}.pill{display:inline-block;background:#eef2ff;color:#3730a3;padding:5px 9px;border-radius:999px;font-size:12px;font-weight:700}
+    footer{text-align:center;color:#6b7280;padding:30px}
+  </style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">🏏 Cricket Tournament</div>
+  <nav class="nav">
+    <button onclick="go('#/')">Home</button>
+    <button id="adminNav" onclick="go('#/admin')" class="hidden">Admin</button>
+    <button id="loginNav" onclick="go('#/login')">Admin Login</button>
+    <button id="logoutNav" onclick="logout()" class="hidden">Logout</button>
+  </nav>
+</header>
+<main id="app"></main>
+<footer>Cricket Tournament Platform</footer>
+
+<script>
+const SUPABASE_URL = "https://jauulapjawbusltlqyau.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_QkA-HpPACdhHRlA7DKYtFA_GvDjT7Qi";
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+
+const app = document.getElementById("app");
+const loginNav = document.getElementById("loginNav");
+const adminNav = document.getElementById("adminNav");
+const logoutNav = document.getElementById("logoutNav");
+
+function esc(v=""){return String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c]))}
+function go(hash){location.hash=hash}
+function msg(text,type="ok"){return `<div class="msg ${type}">${esc(text)}</div>`}
+function slugify(v=""){return String(v).trim().toLowerCase().replace(/[^a-z0-9-]+/g,"-").replace(/^-|-$/g,"")}
+async function uploadLogo(file, tournamentId="new"){
+  if(!file)return null;
+  const {data:{user}}=await sb.auth.getUser();
+  if(!user)throw new Error("Please sign in as an administrator.");
+  const ext=(file.name.split(".").pop()||"png").toLowerCase().replace(/[^a-z0-9]/g,"")||"png";
+  const path=`${user.id}/${tournamentId}/${Date.now()}.${ext}`;
+  const {error}=await sb.storage.from("tournament-logos").upload(path,file,{upsert:true,contentType:file.type||"image/png"});
+  if(error)throw error;
+  const {data}=sb.storage.from("tournament-logos").getPublicUrl(path);
+  return data.publicUrl;
+}
+
+async function refreshNav(){
+  const {data:{session}}=await sb.auth.getSession();
+  loginNav.classList.toggle("hidden",!!session);
+  adminNav.classList.toggle("hidden",!session);
+  logoutNav.classList.toggle("hidden",!session);
+}
+async function isAdmin(){
+  const {data:{user}}=await sb.auth.getUser();
+  if(!user)return false;
+  const {data}=await sb.from("admin_profiles").select("id,role").eq("id",user.id).maybeSingle();
+  return !!data;
+}
+async function logout(){await sb.auth.signOut();go("#/");await refreshNav();}
+
+function home(){
+ app.innerHTML=`
+ <section class="hero">
+   <div class="pill">TOURNAMENT MANAGEMENT</div>
+   <h1>Create. Register. Auction. Play.</h1>
+   <p>A standalone platform for cricket tournaments. Create your tournament, share a registration link, collect player profiles and prepare your player auction.</p>
+   <div class="row">
+     <button class="btn" onclick="go('#/login')">Admin Login</button>
+   </div>
+ </section>
+ <div class="grid">
+  <div class="card"><h3>🏆 Create Tournaments</h3><p class="muted">Give every tournament its own name, branding and registration settings.</p></div>
+  <div class="card"><h3>📝 Player Registration</h3><p class="muted">Collect player details, playing role and CricHeroes profile URL.</p></div>
+  <div class="card"><h3>🔨 Auction Ready</h3><p class="muted">Configure category-based or open auctions with points and team purses.</p></div>
+ </div>`;
+}
+
+function login(){
+ app.innerHTML=`
+ <div class="card" style="max-width:460px;margin:30px auto">
+ <h2>Admin Login</h2><p class="muted">Sign in to manage tournaments.</p>
+ <div id="loginMsg"></div>
+ <label>Email</label><input id="email" type="email" autocomplete="email">
+ <label>Password</label><input id="password" type="password" autocomplete="current-password">
+ <button class="btn" onclick="doLogin()">Sign in</button>
+ </div>`;
+}
+async function doLogin(){
+ const m=document.getElementById("loginMsg");
+ const {error}=await sb.auth.signInWithPassword({email:email.value.trim(),password:password.value});
+ if(error){m.innerHTML=msg(error.message,"err");return}
+ if(!(await isAdmin())){await sb.auth.signOut();m.innerHTML=msg("This account is not an administrator.","err");return}
+ await refreshNav();go("#/admin");
+}
+
+async function admin(){
+ if(!(await isAdmin())){go("#/login");return}
+ const {data:ts,error}=await sb.from("tournaments").select("*").order("created_at",{ascending:false});
+ if(error){app.innerHTML=`<div class="card">${msg(error.message,"err")}</div>`;return}
+ app.innerHTML=`
+ <div class="row" style="justify-content:space-between;margin-bottom:18px"><div><h1 style="font-size:34px">Admin Dashboard</h1><p class="muted">Manage your tournaments.</p></div><button class="btn" onclick="go('#/admin/create')">+ Create Tournament</button></div>
+ <div class="grid">${(ts||[]).map(t=>`
+   <div class="card">
+    <div class="row">${t.logo_url?`<img class="logo" src="${esc(t.logo_url)}">`:"<div class='logo'>🏏</div>"}
+      <div><h3>${esc(t.name)}</h3><span class="pill">${esc(t.status)}</span></div></div>
+    <p class="muted">${esc(t.description||"No description")}</p>
+    <p><strong>Registration:</strong> ${t.status==="registration_open"?"Open":"Closed"}</p>
+    <div class="row"><button class="btn" onclick="go('#/admin/tournament/${encodeURIComponent(t.slug)}')">Manage</button><button class="btn secondary" onclick="go('#/tournament/${encodeURIComponent(t.slug)}')">Public Page</button></div>
+   </div>`).join("")||`<div class="card"><h3>No tournaments yet</h3><p>Create your first tournament.</p></div>`}</div>`;
+}
+
+function createTournament(){
+ app.innerHTML=`
+ <div class="card" style="max-width:760px;margin:auto">
+ <h2>Create Tournament</h2><p class="muted">Create an independent tournament with its own branding, registration and auction setup. Auction settings can be changed later.</p>
+ <div id="createMsg"></div>
+ <label>Tournament name *</label><input id="tName" placeholder="City Premier League 2027">
+ <label>URL slug *</label><input id="tSlug" placeholder="city-premier-league-2027">
+ <label>Description</label><textarea id="tDesc" rows="3"></textarea>
+ <label>Tournament logo</label><input id="tLogoFile" type="file" accept="image/*">
+ <small class="muted">Upload PNG, JPG, WEBP or another image. The logo will be stored in Supabase Storage.</small>
+ <div id="logoPreview" class="row" style="margin:8px 0 14px"></div>
+ <label>Maximum teams</label><input id="maxTeams" type="number" min="1" value="6">
+ <label>Number of teams planned</label><input id="numTeams" type="number" min="2" value="4">
+ <label>Maximum players</label><input id="maxPlayers" type="number" min="1" value="100">
+ <label>Registration opens</label><input id="regOpen" type="datetime-local">
+ <label>Registration closes</label><input id="regClose" type="datetime-local">
+ <label>Tournament starts</label><input id="tourStart" type="datetime-local">
+ <label>Registration status</label>
+ <select id="tStatus"><option value="draft">Draft</option><option value="registration_open">Open Registration</option></select>
+ <hr>
+ <h3>Auction Settings</h3>
+ <p class="muted">These are initial settings only. You can update them from the tournament management page later.</p>
+ <label>Auction mode</label>
+ <select id="auctionMode"><option value="category">Category based</option><option value="open">Open auction</option></select>
+ <label>Default minimum bid (used for open auction)</label><input id="minBid" type="number" min="0" value="100">
+ <label>Bid increment</label><input id="bidInc" type="number" min="1" value="10">
+ <label>Starting team purse</label><input id="purse" type="number" min="0" value="1000">
+ <div class="row"><button class="btn secondary" onclick="go('#/admin')">Cancel</button><button class="btn" onclick="saveTournament()">Create Tournament</button></div>
+ </div>`;
+ document.getElementById("tLogoFile").addEventListener("change",e=>{
+   const f=e.target.files?.[0],p=document.getElementById("logoPreview");
+   p.innerHTML=f?`<img class="logo" src="${URL.createObjectURL(f)}"><span class="muted">${esc(f.name)}</span>`:"";
+ });
+}
+async function saveTournament(){
+ const m=document.getElementById("createMsg");
+ const slug=slugify(tSlug.value);
+ if(!tName.value.trim()||!slug){m.innerHTML=msg("Tournament name and slug are required.","err");return}
+ const {data:{user}}=await sb.auth.getUser();
+ if(!user || !(await isAdmin())){go("#/login");return}
+ const {data:t,error}=await sb.from("tournaments").insert({
+   name:tName.value.trim(),slug,description:tDesc.value.trim()||null,
+   max_teams:Number(maxTeams.value)||null,number_of_teams:Number(numTeams.value)||null,max_players:Number(maxPlayers.value)||null,
+   registration_open_at:regOpen.value?new Date(regOpen.value).toISOString():null,
+   registration_close_at:regClose.value?new Date(regClose.value).toISOString():null,
+   tournament_start_at:tourStart.value?new Date(tourStart.value).toISOString():null,
+   status:tStatus.value,created_by:user.id
+ }).select().single();
+ if(error){m.innerHTML=msg(error.message,"err");return}
+ let logoUrl=null;
+ try{
+   logoUrl=await uploadLogo(document.getElementById("tLogoFile").files?.[0],t.id);
+   if(logoUrl){
+     const {error:le}=await sb.from("tournaments").update({logo_url:logoUrl}).eq("id",t.id);
+     if(le)throw le;
+   }
+ }catch(e){m.innerHTML=msg("Tournament created, but logo upload failed: "+e.message,"err");return}
+ const {error:ae}=await sb.from("auction_settings").insert({
+   tournament_id:t.id,auction_enabled:true,auction_mode:auctionMode.value,
+   default_minimum_bid:Number(minBid.value)||0,bid_increment:Number(bidInc.value)||10,starting_purse:Number(purse.value)||0
+ });
+ if(ae){m.innerHTML=msg("Tournament created, but auction settings failed: "+ae.message,"err");return}
+ await sb.from("registration_forms").insert({tournament_id:t.id});
+ go("#/admin");
+}
+
+async function publicTournament(slug){
+ const {data:t,error}=await sb.from("tournaments").select("*").eq("slug",slug).maybeSingle();
+ if(error||!t){app.innerHTML=`<div class="card"><h2>Tournament not found</h2><p>${esc(error?.message||"Invalid tournament link.")}</p></div>`;return}
+ app.innerHTML=`
+ <div class="hero">
+  <div class="row">${t.logo_url?`<img class="logo" src="${esc(t.logo_url)}">`:"<div class='logo'>🏏</div>"}
+   <div><div class="pill">${esc(t.status)}</div><h1 style="font-size:42px">${esc(t.name)}</h1></div>
+  </div>
+  <p>${esc(t.description||"Welcome to the tournament.")}</p>
+  ${t.status==="registration_open"?`<button class="btn" onclick="go('#/tournament/${encodeURIComponent(t.slug)}/register')">Register as a Player</button>`:"<span class='pill'>Registration is currently closed</span>"}
+ </div>
+ <div class="grid">
+  <div class="card"><div class="stat">👥</div><h3>Players</h3><p class="muted">Registered players will appear here.</p></div>
+  <div class="card"><div class="stat">🔨</div><h3>Auction</h3><p class="muted">Auction details will be available when the auction is prepared.</p></div>
+  <div class="card"><div class="stat">🏆</div><h3>Teams</h3><p class="muted">Teams and squads will appear here.</p></div>
+ </div>`;
+}
+
+async function register(slug){
+ const {data:t}=await sb.from("tournaments").select("*").eq("slug",slug).maybeSingle();
+ if(!t||t.status!=="registration_open"){app.innerHTML=`<div class="card"><h2>Registration unavailable</h2><p>This tournament is not accepting registrations.</p></div>`;return}
+ app.innerHTML=`
+ <div class="card" style="max-width:720px;margin:auto">
+ <div class="row">${t.logo_url?`<img class="logo" src="${esc(t.logo_url)}">`:"<div class='logo'>🏏</div>"}<div><h2>${esc(t.name)}</h2><p class="muted">Player Registration</p></div></div>
+ <div id="regMsg"></div>
+ <label>Full name *</label><input id="pName" placeholder="Rahul Sharma">
+ <label>Display name</label><input id="pDisplay" placeholder="Rahul">
+ <label>Phone *</label><input id="pPhone" type="tel">
+ <label>Email</label><input id="pEmail" type="email">
+ <label>Date of birth</label><input id="pDob" type="date">
+ <label>Batting style</label><select id="bat"><option value="">Select</option><option value="right_hand">Right hand</option><option value="left_hand">Left hand</option></select>
+ <label>Bowling style</label><select id="bowl"><option value="">Select</option><option value="right_arm_fast">Right arm fast</option><option value="right_arm_medium">Right arm medium</option><option value="right_arm_spin">Right arm spin</option><option value="left_arm_fast">Left arm fast</option><option value="left_arm_medium">Left arm medium</option><option value="left_arm_spin">Left arm spin</option><option value="none">Does not bowl</option></select>
+ <label>Playing role</label><select id="role"><option value="">Select</option><option value="batsman">Batsman</option><option value="bowler">Bowler</option><option value="all_rounder">All-rounder</option><option value="wicket_keeper">Wicket keeper</option></select><label>Player Rated *</label><select id="playerRating" required><option value="">Select your rating</option><option value="Excellent">Excellent</option><option value="Good">Good</option><option value="Average">Average</option><option value="New">New</option></select>
+ <label>CricHeroes profile URL</label><input id="ch" type="url" placeholder="https://cricheroes.com/...">
+ <button class="btn" onclick="submitRegistration('${esc(slug)}')">Submit Registration</button>
+ </div>`;
+}
+async function submitRegistration(slug){
+ const m=document.getElementById("regMsg");
+ if(!pName.value.trim()||!pPhone.value.trim()||!playerRating.value){m.innerHTML=msg("Name and phone are required.","err");return}
+ const {data:t}=await sb.from("tournaments").select("id,max_players").eq("slug",slug).single();
+ if(!t){m.innerHTML=msg("Tournament not found.","err");return}
+ const playerId=crypto.randomUUID();
+ const {error:pe}=await sb.from("players").insert({
+   id:playerId,full_name:pName.value.trim(),display_name:pDisplay.value.trim()||null,phone:pPhone.value.trim(),
+   email:pEmail.value.trim()||null,date_of_birth:pDob.value||null,batting_style:bat.value||null,
+   bowling_style:bowl.value||null,playing_role:role.value||null,player_rating:playerRating.value,cricheroes_profile_url:ch.value.trim()||null
+ });
+ if(pe){m.innerHTML=msg(pe.message,"err");return}
+ const {error:re}=await sb.from("player_registrations").insert({tournament_id:t.id,player_id:playerId,status:"pending"});
+ if(re){m.innerHTML=msg(re.message,"err");return}
+ app.innerHTML=`<div class="card" style="max-width:600px;margin:40px auto;text-align:center"><div style="font-size:54px">✅</div><h2>Registration submitted!</h2><p class="muted">Your registration has been received. The tournament administrator will review it.</p><button class="btn" onclick="go('#/tournament/${encodeURIComponent(slug)}')">Back to Tournament</button></div>`;
+}
+
+async function manageTournament(slug){
+ if(!(await isAdmin())){go("#/login");return}
+ const {data:t}=await sb.from("tournaments").select("*").eq("slug",slug).single();
+ if(!t){app.innerHTML=`<div class="card">Tournament not found.</div>`;return}
+ const [{data:regs},{data:auction},{data:cats}]=await Promise.all([
+   sb.from("player_registrations").select("id,status,registered_at,players(full_name,display_name,phone,playing_role,cricheroes_profile_url)").eq("tournament_id",t.id).order("registered_at",{ascending:false}),
+   sb.from("auction_settings").select("*").eq("tournament_id",t.id).maybeSingle(),
+   sb.from("auction_categories").select("*").eq("tournament_id",t.id).order("name",{ascending:true})
+ ]);
+ const counts={pending:0,approved:0,rejected:0,withdrawn:0};(regs||[]).forEach(r=>counts[r.status]=(counts[r.status]||0)+1);
+ app.innerHTML=`
+ <div class="row" style="justify-content:space-between;margin-bottom:18px">
+   <div class="row">
+     ${t.logo_url?`<img class="logo" src="${esc(t.logo_url)}">`:"<div class='logo'>🏏</div>"}
+     <div><h1 style="font-size:34px;margin:0">${esc(t.name)}</h1><p class="muted">Tournament management</p></div>
+   </div>
+   <button class="btn secondary" onclick="go('#/admin')">← Back</button>
+ </div>
+
+ <div class="grid">
+  <div class="card"><div class="stat">${(regs||[]).length}</div><div class="muted">Registrations</div></div>
+  <div class="card"><div class="stat">${counts.pending||0}</div><div class="muted">Pending</div></div>
+  <div class="card"><div class="stat">${counts.approved||0}</div><div class="muted">Approved</div></div>
+ </div>
+
+ <div class="card" style="margin-top:18px">
+  <h2>Tournament Settings</h2>
+  <div id="settingsMsg"></div>
+  <div class="grid">
+   <div>
+    <label>Registration status</label>
+    <select id="editStatus"><option value="draft">Draft</option><option value="registration_open">Open Registration</option><option value="registration_closed">Closed</option></select>
+   </div>
+   <div>
+    <label>Logo</label>
+    <input id="editLogoFile" type="file" accept="image/*">
+   </div>
+  </div>
+  <div class="row">
+   ${t.logo_url?`<img class="logo" src="${esc(t.logo_url)}">`:"<span class='muted'>No logo uploaded</span>"}
+   <button class="btn" onclick="saveTournamentSettings('${encodeURIComponent(slug)}','${t.id}')">Save Tournament Settings</button>
+  </div>
+ </div>
+
+ <div class="card" style="margin-top:18px">
+  <h2>Auction Settings</h2>
+  <p class="muted">You can change these settings any time before the auction.</p>
+  <div id="auctionMsg"></div>
+  <div class="grid">
+   <div><label>Auction mode</label><select id="editAuctionMode"><option value="category">Category based</option><option value="open">Open auction</option></select></div>
+   <div><label>Default minimum bid</label><input id="editMinBid" type="number" min="0"></div>
+   <div><label>Bid increment</label><input id="editBidInc" type="number" min="1"></div>
+   <div><label>Starting team purse</label><input id="editPurse" type="number" min="0"></div>
+  </div>
+  <button class="btn" onclick="saveAuctionSettings('${t.id}')">Save Auction Settings</button>
+ </div>
+
+ <div class="card" style="margin-top:18px">
+  <div class="row" style="justify-content:space-between">
+   <div><h2 style="margin-bottom:4px">Auction Categories</h2><p class="muted">Each category has its own minimum bid.</p></div>
+  </div>
+  <div id="categoryMsg"></div>
+  <div class="grid">
+   <div><label>Category name</label><input id="newCatName" placeholder="A Grade"></div>
+   <div><label>Minimum bid</label><input id="newCatBid" type="number" min="0" value="${Number(auction?.default_minimum_bid)||100}"></div>
+  </div>
+  <button class="btn" onclick="addCategory('${t.id}','${encodeURIComponent(slug)}')">+ Add Category</button>
+  <div style="margin-top:16px">
+   ${(cats||[]).map(c=>`
+    <div style="border-top:1px solid #eee;padding:12px 0">
+      <div class="grid" style="align-items:end">
+       <div><label>Category</label><input id="catName_${c.id}" value="${esc(c.name||"")}"></div>
+       <div><label>Minimum bid</label><input id="catBid_${c.id}" type="number" min="0" value="${Number(c.minimum_bid)||0}"></div>
+       <div class="row"><button class="btn" onclick="updateCategory('${c.id}','${encodeURIComponent(slug)}')">Save</button><button class="btn danger" onclick="deleteCategory('${c.id}','${encodeURIComponent(slug)}')">Delete</button></div>
+      </div>
+    </div>`).join("")||"<p class='muted'>No categories yet. Add categories such as A Grade, B Grade, All-rounder, Bowler, etc.</p>"}
+  </div>
+ </div>
+
+ <div class="card" style="margin-top:18px">
+   <div class="row" style="justify-content:space-between"><div><h2 style="margin-bottom:4px">Pre-Auction Setup</h2><p class="muted">Set teams, select captains and assign every non-captain player to an auction category.</p></div><span id="setupStatus" class="pill">SETUP REQUIRED</span></div>
+   <div id="setupMsg"></div>
+   <label>Number of teams</label><input id="setupNumTeams" type="number" min="2">
+   <button class="btn" onclick="saveTeamCount('${t.id}','${encodeURIComponent(slug)}')">Save Number of Teams</button>
+   <h3 style="margin-top:24px">1. Select Captains</h3>
+   <p class="muted">Each team needs one captain. Captains are excluded from the auction.</p>
+   <div id="captainRows"></div>
+   <h3 style="margin-top:24px">2. Assign Categories</h3>
+   <p class="muted">Every auction player must have a category. The category controls the minimum bid.</p>
+   <div id="categoryRows"></div>
+   <div id="setupSummary" style="margin-top:18px"></div>
+   <button id="readyAuctionBtn" class="btn" disabled onclick="markAuctionReady('${t.id}','${encodeURIComponent(slug)}')">🔴 Mark Auction Ready</button>
+ </div>
+
+ <div class="card" style="margin-top:18px"><h2>Player Registrations</h2>
+ ${(regs||[]).map(r=>`<div style="border-top:1px solid #eee;padding:14px 0">
+   <div class="row" style="justify-content:space-between"><div><strong>${esc(r.players?.display_name||r.players?.full_name)}</strong><br><span class="muted">${esc(r.players?.playing_role||"Role not provided")} · ${esc(r.players?.phone||"")}</span></div><span class="pill">${esc(r.status)}</span></div>
+   ${r.players?.cricheroes_profile_url?`<p><a href="${esc(r.players.cricheroes_profile_url)}" target="_blank" rel="noopener">View CricHeroes profile ↗</a></p>`:""}
+   ${r.status==="pending"?`<div class="row"><button class="btn" onclick="updateReg('${r.id}','approved','${encodeURIComponent(slug)}')">Approve</button><button class="btn danger" onclick="updateReg('${r.id}','rejected','${encodeURIComponent(slug)}')">Reject</button></div>`:""}
+ </div>`).join("")||"<p class='muted'>No registrations yet.</p>"}
+ </div>`;
+ document.getElementById("editStatus").value=t.status;
+ loadPreAuction(t.id,encodeURIComponent(slug));
+ document.getElementById("editAuctionMode").value=auction?.auction_mode||"category";
+ document.getElementById("editMinBid").value=Number(auction?.default_minimum_bid)||0;
+ document.getElementById("editBidInc").value=Number(auction?.bid_increment)||10;
+ document.getElementById("editPurse").value=Number(auction?.starting_purse)||0;
+}
+
+async function getPreAuctionData(tournamentId){
+ const [{data:regs,error:re},{data:cats,error:ce},{data:teams,error:te}]=await Promise.all([
+  sb.from("player_registrations").select("id,status,is_captain,auction_category_id,player_id,players(id,full_name,display_name,playing_role)").eq("tournament_id",tournamentId).eq("status","approved").order("registered_at",{ascending:true}),
+  sb.from("auction_categories").select("id,name,minimum_bid").eq("tournament_id",tournamentId).order("name"),
+  sb.from("teams").select("id,name,captain_id").eq("tournament_id",tournamentId).order("name")
+ ]);
+ if(re||ce||te) throw (re||ce||te);
+ return {regs:regs||[],cats:cats||[],teams:teams||[]};
+}
+function teamLetter(i){return String.fromCharCode(65+i)}
+
+async function saveTeamCount(tournamentId,slug){
+ const m=document.getElementById("setupMsg");
+ const n=Number(document.getElementById("setupNumTeams").value);
+ if(!Number.isInteger(n)||n<2){m.innerHTML=msg("Number of teams must be at least 2.","err");return}
+ const {error}=await sb.from("tournaments").update({number_of_teams:n}).eq("id",tournamentId);
+ if(error){m.innerHTML=msg(error.message,"err");return}
+ const {data:existing}=await sb.from("teams").select("id,name").eq("tournament_id",tournamentId);
+ const names=new Set((existing||[]).map(x=>x.name));
+ for(let i=0;i<n;i++){
+  const name=`Team ${teamLetter(i)}`;
+  if(!names.has(name)){
+   const {error:e}=await sb.from("teams").insert({tournament_id:tournamentId,name});
+   if(e){m.innerHTML=msg(e.message,"err");return}
+  }
+ }
+ await loadPreAuction(tournamentId,slug);
+}
+
+async function saveCaptain(teamId,playerId,slug,tournamentId){
+ const m=document.getElementById("setupMsg");
+ try{
+  const {data:team,error:teamErr}=await sb.from("teams").select("captain_id").eq("id",teamId).single();
+  if(teamErr)throw teamErr;
+  if(team?.captain_id){
+   const {error:e}=await sb.from("player_registrations").update({is_captain:false}).eq("tournament_id",tournamentId).eq("player_id",team.captain_id);
+   if(e)throw e;
+  }
+  if(playerId){
+   const {data:old,error:oe}=await sb.from("teams").select("id").eq("tournament_id",tournamentId).eq("captain_id",playerId).neq("id",teamId).maybeSingle();
+   if(oe)throw oe;
+   if(old){
+    const {error:e}=await sb.from("teams").update({captain_id:null}).eq("id",old.id);
+    if(e)throw e;
+   }
+   const {error:e1}=await sb.from("player_registrations").update({is_captain:false}).eq("tournament_id",tournamentId).eq("player_id",playerId);
+   if(e1)throw e1;
+   const {error:e2}=await sb.from("teams").update({captain_id:playerId}).eq("id",teamId);
+   if(e2)throw e2;
+   const {error:e3}=await sb.from("player_registrations").update({is_captain:true,auction_category_id:null}).eq("tournament_id",tournamentId).eq("player_id",playerId);
+   if(e3)throw e3;
+  }else{
+   const {error:e}=await sb.from("teams").update({captain_id:null}).eq("id",teamId);
+   if(e)throw e;
+  }
+  await loadPreAuction(tournamentId,slug);
+ }catch(e){m.innerHTML=msg(e.message,"err")}
+}
+
+async function savePlayerCategory(registrationId,categoryId,slug,tournamentId){
+ const {error}=await sb.from("player_registrations").update({auction_category_id:categoryId||null,is_captain:false}).eq("id",registrationId);
+ if(error){document.getElementById("setupMsg").innerHTML=msg(error.message,"err");return}
+ await loadPreAuction(tournamentId,slug);
+}
+
+async function markAuctionReady(tournamentId,slug){
+ const m=document.getElementById("setupMsg");
+ const {data:t}=await sb.from("tournaments").select("number_of_teams").eq("id",tournamentId).single();
+ const {regs,cats,teams}=await getPreAuctionData(tournamentId);
+ const captains=(teams||[]).filter(x=>x.captain_id);
+ const auctionPlayers=regs.filter(r=>!captains.some(c=>c.captain_id===r.player_id));
+ if(!t?.number_of_teams || teams.length!==Number(t.number_of_teams)){m.innerHTML=msg("Set the number of teams and save it first.","err");return}
+ if(captains.length!==Number(t.number_of_teams)){m.innerHTML=msg(`Select one captain for each of the ${t.number_of_teams} teams.`,"err");return}
+ if(!cats.length){m.innerHTML=msg("Create at least one auction category first.","err");return}
+ if(!auctionPlayers.length){m.innerHTML=msg("At least one player is required for the auction.","err");return}
+ if(auctionPlayers.some(r=>!r.auction_category_id)){m.innerHTML=msg("Assign a category to every non-captain player.","err");return}
+ const {error}=await sb.from("auction_settings").update({auction_status:"ready"}).eq("tournament_id",tournamentId);
+ if(error){m.innerHTML=msg(error.message,"err");return}
+ m.innerHTML=msg("Auction setup is ready. You can now start building the live auction.");
+ document.getElementById("setupStatus").textContent="READY";
+}
+
+async function loadPreAuction(tournamentId,slug){
+ const {data:t}=await sb.from("tournaments").select("number_of_teams,max_teams").eq("id",tournamentId).single();
+ let d; try{d=await getPreAuctionData(tournamentId)}catch(e){document.getElementById("setupMsg").innerHTML=msg(e.message,"err");return}
+ const {regs,cats,teams}=d;
+ const setup=document.getElementById("setupNumTeams"); if(!setup)return;
+ setup.value=Number(t?.number_of_teams)||Math.min(Number(t?.max_teams)||4,4);
+ const selected=new Set((teams||[]).map(x=>x.captain_id).filter(Boolean));
+ document.getElementById("captainRows").innerHTML=(teams||[]).map(team=>{
+  const current=team.captain_id||"";
+  return `<div style="border-top:1px solid #eee;padding:10px 0"><div class="row"><strong style="min-width:90px">${esc(team.name)}</strong><select onchange="saveCaptain('${team.id}',this.value,'${slug}','${tournamentId}')"><option value="">Select Captain</option>${regs.map(r=>{const pid=r.player_id;const disabled=selected.has(pid)&&pid!==current;return `<option value="${pid}" ${pid===current?"selected":""} ${disabled?"disabled":""}>${esc(r.players?.display_name||r.players?.full_name||"Player")}</option>`}).join("")}</select></div></div>`;
+ }).join("")||"<p class='muted'>Save the number of teams to create team slots.</p>";
+ const captainIds=new Set((teams||[]).map(x=>x.captain_id).filter(Boolean));
+ const auctionRegs=regs.filter(r=>!captainIds.has(r.player_id));
+ document.getElementById("categoryRows").innerHTML=auctionRegs.map(r=>`<div style="border-top:1px solid #eee;padding:10px 0"><div class="row" style="justify-content:space-between"><div><strong>${esc(r.players?.display_name||r.players?.full_name)}</strong><br><span class="muted">${esc(r.players?.playing_role||"Role not provided")}</span></div><select style="max-width:280px" onchange="savePlayerCategory('${r.id}',this.value,'${slug}','${tournamentId}')"><option value="">Select Category</option>${cats.map(c=>`<option value="${c.id}" ${r.auction_category_id===c.id?"selected":""}>${esc(c.name)} — Min ₹${Number(c.minimum_bid)||0}</option>`).join("")}</select></div></div>`).join("")||"<p class='muted'>No approved auction players.</p>";
+ const categorized=auctionRegs.filter(r=>r.auction_category_id).length;
+ const captainCount=captainIds.size;
+ const ready=Number(t?.number_of_teams)>=2 && teams.length===Number(t.number_of_teams) && captainCount===Number(t.number_of_teams) && cats.length>0 && auctionRegs.length>0 && categorized===auctionRegs.length;
+ document.getElementById("setupSummary").innerHTML=`<div class="grid"><div><strong>${teams.length}/${Number(t?.number_of_teams)||0}</strong><br><span class="muted">Teams</span></div><div><strong>${captainCount}/${Number(t?.number_of_teams)||0}</strong><br><span class="muted">Captains</span></div><div><strong>${categorized}/${auctionRegs.length}</strong><br><span class="muted">Categorized</span></div><div><strong>${auctionRegs.length}</strong><br><span class="muted">Auction Players</span></div></div>`;
+ document.getElementById("readyAuctionBtn").disabled=!ready;
+ document.getElementById("setupStatus").textContent=ready?"READY":"SETUP REQUIRED";
+}
+
+async function saveTournamentSettings(slug,tournamentId){
+ const m=document.getElementById("settingsMsg");
+ try{
+   let logoUrl=null;
+   const file=document.getElementById("editLogoFile").files?.[0];
+   if(file) logoUrl=await uploadLogo(file,tournamentId);
+   const patch={status:document.getElementById("editStatus").value};
+   if(logoUrl)patch.logo_url=logoUrl;
+   const {error}=await sb.from("tournaments").update(patch).eq("id",tournamentId);
+   if(error)throw error;
+   m.innerHTML=msg("Tournament settings saved.");
+   setTimeout(()=>manageTournament(decodeURIComponent(slug)),500);
+ }catch(e){m.innerHTML=msg(e.message,"err")}
+}
+
+async function saveAuctionSettings(tournamentId){
+ const m=document.getElementById("auctionMsg");
+ const patch={
+   auction_enabled:true,
+   auction_mode:document.getElementById("editAuctionMode").value,
+   default_minimum_bid:Number(document.getElementById("editMinBid").value)||0,
+   bid_increment:Number(document.getElementById("editBidInc").value)||1,
+   starting_purse:Number(document.getElementById("editPurse").value)||0
+ };
+ const {error}=await sb.from("auction_settings").update(patch).eq("tournament_id",tournamentId);
+ m.innerHTML=error?msg(error.message,"err"):msg("Auction settings saved.");
+}
+
+async function addCategory(tournamentId,slug){
+ const m=document.getElementById("categoryMsg");
+ const name=document.getElementById("newCatName").value.trim();
+ const minimum_bid=Number(document.getElementById("newCatBid").value)||0;
+ if(!name){m.innerHTML=msg("Category name is required.","err");return}
+ const {error}=await sb.from("auction_categories").insert({tournament_id:tournamentId,name,minimum_bid});
+ if(error){m.innerHTML=msg(error.message,"err");return}
+ manageTournament(decodeURIComponent(slug));
+}
+async function updateCategory(id,slug){
+ const name=document.getElementById("catName_"+id).value.trim();
+ const minimum_bid=Number(document.getElementById("catBid_"+id).value)||0;
+ const {error}=await sb.from("auction_categories").update({name,minimum_bid}).eq("id",id);
+ if(error){alert(error.message);return}
+ manageTournament(decodeURIComponent(slug));
+}
+async function deleteCategory(id,slug){
+ if(!confirm("Delete this auction category?"))return;
+ const {error}=await sb.from("auction_categories").delete().eq("id",id);
+ if(error){alert(error.message);return}
+ manageTournament(decodeURIComponent(slug));
+}
+async function updateReg(id,status,slug){
+ const {error}=await sb.from("player_registrations").update({status,reviewed_at:new Date().toISOString()}).eq("id",id);
+ if(error)alert(error.message); else manageTournament(decodeURIComponent(slug));
+}
+
+async function router(){
+ await refreshNav();
+ const h=location.hash||"#/";
+ const parts=h.replace(/^#/,"").split("/").filter(Boolean).map(decodeURIComponent);
+ if(parts[0]==="login")return login();
+ if(parts[0]==="admin"&&parts[1]==="create")return createTournament();
+ if(parts[0]==="admin"&&parts[1]==="tournament")return manageTournament(parts[2]);
+ if(parts[0]==="admin")return admin();
+ if(parts[0]==="tournament"&&parts[2]==="register")return register(parts[1]);
+ if(parts[0]==="tournament")return publicTournament(parts[1]);
+ home();
+}
+window.addEventListener("hashchange",router);
+sb.auth.onAuthStateChange(()=>refreshNav());
+router();
+</script>
+</body>
+</html>

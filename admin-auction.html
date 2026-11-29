@@ -1,7 +1,7 @@
 <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Live Auction</title><link rel="stylesheet" href="styles.css"><style>
 .auction-hero{background:linear-gradient(135deg,#111827,#334155);color:#fff;border-radius:18px;padding:24px;margin:18px 0}.current-bid{font-size:clamp(42px,9vw,78px);font-weight:900;margin:4px 0}.team-captain-inline{font-size:12px;font-weight:600;color:#64748b}.team-card{border:2px solid #e5e7eb;border-radius:14px;padding:14px;background:#fff}.team-card.leading{border-color:#16a34a;background:#f0fdf4}.team-card .purse{font-size:22px;font-weight:800}.bid-input{font-size:24px;text-align:center;font-weight:800}.bigbtn{font-size:18px;padding:14px 20px}.category-order{display:flex;align-items:center;gap:8px;padding:10px;border:1px solid #e5e7eb;border-radius:10px;margin:7px 0;background:#fff}.category-order .grow{flex:1}.status-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#16a34a;margin-right:6px}.offline{background:#fef2f2;color:#991b1b}.admin-fallback{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;padding:12px;border-radius:12px}.winner{font-size:24px;font-weight:800}.mini{font-size:12px;color:#667085}.queue-item{padding:8px 10px;border-bottom:1px solid #eee}.queue-item.active{background:#eff6ff;font-weight:800}
 </style></head><body><header class="top"><div class="brand">🔨 Live Auction — Admin</div><nav id="nav" class="nav"></nav></header><main id="app"></main><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="app.js"></script><script>
-let T,A,S,CATS=[],TEAMS=[],PLAYERS=[],REGISTRATIONS=[],UNSOLD=[],SOLD=[],CATMAP={},channel=null;
+let T,A,S,CATS=[],TEAMS=[],PLAYERS=[],REGISTRATIONS=[],UNSOLD=[],SOLD=[],WALLETS=[],CATMAP={},channel=null;
 const $=id=>document.getElementById(id);
 function publicAuctionUrl(){return location.href.split('?')[0].replace(/admin-auction\.html$/,'public-auction.html')+'?slug='+encodeURIComponent(T.slug)}
 async function sharePublicAuction(){const url=publicAuctionUrl();if(navigator.share){try{await navigator.share({title:T.name+' – Live Auction',text:'Watch the live cricket auction',url});return}catch(e){if(e.name==='AbortError')return}}try{await navigator.clipboard.writeText(url);alert('Public live auction link copied. Share it with everyone.')}catch(e){prompt('Copy this public live auction link:',url)}}
@@ -13,7 +13,7 @@ async function loadBase(){
    sb.from('auction_settings').select('*').eq('tournament_id',T.id).maybeSingle(),
    sb.from('auction_categories').select('id,name,minimum_bid,auction_order').eq('tournament_id',T.id).order('auction_order',{ascending:true,nullsFirst:false}).order('name'),
    sb.from('teams').select('id,name,captain_id').eq('tournament_id',T.id).order('name'),
-   sb.from('player_registrations').select('id,player_id,auction_category_id,is_captain,status,players(id,full_name,display_name,playing_role,profile_photo_url,batting_style,bowling_style,cricheroes_matches,cricheroes_runs,cricheroes_wickets,cricheroes_strike_rate,cricheroes_economy,cricheroes_profile_url)').eq('tournament_id',T.id).eq('status','approved'),
+   sb.from('player_registrations').select('id,player_id,auction_category_id,is_captain,status,players(id,full_name,display_name,playing_role,profile_photo_url,batting_style,bowling_style,cricheroes_matches,cricheroes_runs,cricheroes_wickets,cricheroes_strike_rate,cricheroes_economy,cricheroes_profile_url,player_rating)').eq('tournament_id',T.id).eq('status','approved'),
    sb.from('auction_players').select('id,player_registration_id,category_id,auction_status').eq('tournament_id',T.id).eq('auction_status','unsold'),
    sb.from('auction_players').select('id,player_registration_id,sold_team_id,sold_price,auction_status').eq('tournament_id',T.id).eq('auction_status','sold').order('sold_price',{ascending:false})
   ]);
@@ -53,7 +53,7 @@ function render(){
    <img src="${esc(cp?.profile_photo_url||'')}" class="player-photo" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'" alt="">
    <div class="player-photo placeholder" style="display:${cp?.profile_photo_url?'none':'grid'}">🏏</div>
    <div class="player-info">
-    <div class="role-badge">${esc((cp?.playing_role||'').replace('_',' ')||'Player')}</div>
+    <div class="role-badge">${esc((cp?.playing_role||'').replace('_',' ')||'Player')}</div><div class="muted-light" style="font-weight:700">Player Rated: ${esc(cp?.player_rating||'Not rated')}</div>
     <div class="muted-light">${esc(cp?.batting_style||'')} ${cp?.bowling_style?' · '+esc(cp.bowling_style):''}</div>
    </div>
   </div>
@@ -70,7 +70,7 @@ function render(){
   <div>${S.leading_team_id?`Leading: <strong>${esc(TEAMS.find(t=>t.id===S.leading_team_id)?.name||'Team')}</strong>`:'No bid yet'}</div>
  </div>
  <div class="card section"><h2>Team Bidding</h2><p class="muted">Captains bid from their own devices. If a captain has a problem, use the admin fallback below.</p><div class="grid">${TEAMS.map(team=>teamCard(team)).join('')}</div></div>
- <div class="card section"><div class="row between"><div><h2>Admin Controls</h2><p class="muted">Use only when required or when the auction host is managing the bid.</p></div><span class="pill">Admin Override</span></div><div class="grid"><div><label>Team</label><select id="adminTeam">${TEAMS.map(t=>`<option value="${t.id}">${esc(t.name)}${t.captain_name?' · Captain: '+esc(t.captain_name):''}</option>`).join('')}</select></div><div><label>Bid Amount</label><input id="adminBid" class="bid-input" type="number" min="0" value="${nextBid()}"></div></div><div class="row"><button class="btn bigbtn" onclick="adminBid()">🔨 Enter Bid for Captain</button><button class="btn success bigbtn" onclick="finishPlayer('sold')">✓ Sell Player</button><button class="btn danger bigbtn" onclick="finishPlayer('unsold')">✕ Unsold</button></div></div>
+ <div class="card section"><div class="row between"><div><h2>Admin Controls</h2><p class="muted">Use only when required or when the auction host is managing the bid.</p></div><span class="pill">Admin Override</span></div><div class="grid"><div><label>Team</label><select id="adminTeam">${TEAMS.map(t=>`<option value="${t.id}">${esc(t.name)}${t.captain_name?' · Captain: '+esc(t.captain_name):''}</option>`).join('')}</select></div><div><label>Bid Amount</label><input id="adminBid" class="bid-input" type="number" min="0" max="${teamMaxBid(TEAMS[0]?.id)}" value="${Math.min(nextBid(),teamMaxBid(TEAMS[0]?.id))}"><div class="mini" id="adminMaxBidLabel">Maximum bid: ${money(teamMaxBid(TEAMS[0]?.id))}</div></div></div><div class="row"><button class="btn bigbtn" onclick="adminBid()">🔨 Enter Bid for Captain</button><button class="btn success bigbtn" onclick="finishPlayer('sold')">✓ Sell Player</button><button class="btn danger bigbtn" onclick="finishPlayer('unsold')">✕ Unsold</button></div></div>
  ${unsoldPlayersCard()}
  <div class="card section"><h2>Category Order</h2>${categoryOrderEditor()}</div>
  <div class="card section"><h2>Remaining in Current Category</h2>${queueRemaining(PLAYERS.find(p=>p.player_id===S.current_player_id)?.auction_category_id).map(id=>{const p=player(id);return `<div class="queue-item">${esc(p?.display_name||p?.full_name||'Player')}</div>`}).join('')||'<div class="empty">No more players in this category.</div>'}</div>`;
@@ -81,13 +81,13 @@ function soldPlayersByTeamCard(){
  return `<div class="card section"><div class="row between"><div><h2>Sold Players — Team Wise</h2><p class="muted">Admin view of every player sold during this auction, grouped by team.</p></div><span class="pill">${total} Sold</span></div><div class="grid">${TEAMS.map(team=>{
   const rows=SOLD.filter(ap=>ap.sold_team_id===team.id);
   const spend=rows.reduce((sum,ap)=>sum+Number(ap.sold_price||0),0);
-  return `<div class="team-card"><div class="row between"><strong>${esc(team.name)} <small class="team-captain-inline">· Captain: ${esc(team.captain_name||'Captain not assigned')}</small></strong><span class="pill">${rows.length} players</span></div><div class="purse">${money(spend)}</div><div class="mini">Total purchase amount</div>${rows.length?rows.map(ap=>{const p=ap.registration?.players||{};return `<div class="category-order"><div class="grow"><strong>${esc(p.display_name||p.full_name||'Player')}</strong><div class="mini">${esc(ap.registration?.auction_category_id?CATMAP[ap.registration.auction_category_id]?.name||'':'')}</div></div><strong>${money(ap.sold_price)}</strong></div>`}).join(''):'<p class="muted">No players sold to this team yet.</p>'}</div>`;
+  return `<div class="team-card"><div class="row between"><strong>${esc(team.name)} <small class="team-captain-inline">· Captain: ${esc(team.captain_name||'Captain not assigned')}</small></strong><span class="pill">${rows.length} players</span></div><div class="purse">${money(spend)}</div><div class="mini">Total purchase amount</div>${rows.length?rows.map(ap=>{const p=ap.registration?.players||{};return `<div class="category-order"><div class="grow"><strong>${esc(p.display_name||p.full_name||'Player')}</strong><div class="mini">Player Rated: ${esc(p.player_rating||'Not rated')}</div><div class="mini">${esc(ap.registration?.auction_category_id?CATMAP[ap.registration.auction_category_id]?.name||'':'')}</div></div><strong>${money(ap.sold_price)}</strong></div>`}).join(''):'<p class="muted">No players sold to this team yet.</p>'}</div>`;
  }).join('')}</div><p class="mini">Auction total: ${money(totalValue)} · Refreshes with auction updates.</p></div>`;
 }
 function unsoldPlayersCard(){
  if(!UNSOLD.length)return `<div class="card section"><h2>Unsold Players</h2><p class="muted">No unsold players currently. Players marked unsold will appear here and can be re-auctioned.</p></div>`;
  const busy=S?.status==='live'&&S?.current_auction_player_id;
- return `<div class="card section"><div class="row between"><div><h2>Unsold Players</h2><p class="muted">${UNSOLD.length} player(s) available for a later round. Re-auction starts the selected player at their category minimum.</p></div><span class="pill">${UNSOLD.length} Unsold</span></div>${UNSOLD.map(ap=>{const p=ap.registration?.players||{};const cat=CATMAP[ap.category_id];return `<div class="category-order"><div class="grow"><strong>${esc(p.display_name||p.full_name||'Registered player')}</strong><div class="mini">${esc(cat?.name||'Category')} · Minimum ${money(cat?.minimum_bid)}</div></div><button class="btn secondary" onclick="reauctionPlayer('${ap.id}')" ${busy?'disabled':''}>↻ Re-auction</button></div>`}).join('')}<p class="mini">${busy?'Finish the current player before starting a re-auction.':'Select a player to start a re-auction round.'}</p></div>`;
+ return `<div class="card section"><div class="row between"><div><h2>Unsold Players</h2><p class="muted">${UNSOLD.length} player(s) available for a later round. Re-auction starts the selected player at their category minimum.</p></div><span class="pill">${UNSOLD.length} Unsold</span></div>${UNSOLD.map(ap=>{const p=ap.registration?.players||{};const cat=CATMAP[ap.category_id];return `<div class="category-order"><div class="grow"><strong>${esc(p.display_name||p.full_name||'Registered player')}</strong><div class="mini">Player Rated: ${esc(p.player_rating||'Not rated')}</div><div class="mini">${esc(cat?.name||'Category')} · Minimum ${money(cat?.minimum_bid)}</div></div><button class="btn secondary" onclick="reauctionPlayer('${ap.id}')" ${busy?'disabled':''}>↻ Re-auction</button></div>`}).join('')}<p class="mini">${busy?'Finish the current player before starting a re-auction.':'Select a player to start a re-auction round.'}</p></div>`;
 }
 async function reauctionPlayer(auctionPlayerId){
  const ap=UNSOLD.find(x=>x.id===auctionPlayerId);const name=ap?.registration?.players?.display_name||ap?.registration?.players?.full_name||'this player';
@@ -97,15 +97,35 @@ async function reauctionPlayer(auctionPlayerId){
  await loadBase();
 }
 function nextBid(){const inc=Number(A?.bid_increment)||10;if(!S?.leading_team_id)return Number(currentCategory()?.minimum_bid??0);return Number(S.current_bid||0)+inc}
-function teamCard(team){return `<div class="team-card ${S.leading_team_id===team.id?'leading':''}"><div class="row between"><strong>${esc(team.name)} <small class="team-captain-inline">· Captain: ${esc(team.captain_name||'Captain not assigned')}</small></strong>${S.leading_team_id===team.id?'<span class="pill green">LEADING</span>':''}</div><div class="purse" id="purse-${team.id}">Loading…</div><div class="mini">Captain login: ${team.captain_id?'assigned':'not assigned'}</div><div class="row section"><input id="bid-${team.id}" type="number" class="bid-input" min="${nextBid()}" value="${nextBid()}"><button class="btn" onclick="captainFallback('${team.id}')">Bid</button></div></div>`}
+function teamMaxBid(teamId){
+ const team=TEAMS.find(t=>t.id===teamId);
+ const wallet=WALLETS.find(w=>w.team_id===teamId);
+ const squadLimit=Number(A?.players_per_team)||11;
+ const soldCount=SOLD.filter(x=>x.sold_team_id===teamId).length;
+ const captainCount=team?.captain_id?1:0;
+ const slotsToBuy=Math.max(0,squadLimit-captainCount-soldCount);
+ const purse=Number(wallet?.remaining_purse||0);
+ const min=Number(currentCategory()?.minimum_bid??A?.default_minimum_bid??0);
+ return slotsToBuy>0?Math.max(0,purse-Math.max(0,slotsToBuy-1)*min):0;
+}
+function updateAdminMaxBid(){
+ const teamId=$('adminTeam')?.value;
+ const max=teamMaxBid(teamId);
+ const label=$('adminMaxBidLabel');
+ const input=$('adminBid');
+ if(label)label.textContent='Maximum bid: '+money(max)+' (reserves minimum bids for remaining squad slots)';
+ if(input){input.max=max;if(Number(input.value)<=0||Number(input.value)>max)input.value=Math.min(nextBid(),max);}
+}
+function teamCard(team){return `<div class="team-card ${S.leading_team_id===team.id?'leading':''}"><div class="row between"><strong>${esc(team.name)} <small class="team-captain-inline">· Captain: ${esc(team.captain_name||'Captain not assigned')}</small></strong>${S.leading_team_id===team.id?'<span class="pill green">LEADING</span>':''}</div><div class="purse" id="purse-${team.id}">Loading…</div><div class="mini" id="maxbid-${team.id}">Maximum bid: Calculating…</div><div class="mini">Captain login: ${team.captain_id?'assigned':'not assigned'}</div><div class="row section"><input id="bid-${team.id}" type="number" class="bid-input" min="${nextBid()}" max="${teamMaxBid(team.id)}" value="${nextBid()}" ${nextBid()>teamMaxBid(team.id)?'disabled':''}><button class="btn" onclick="captainFallback('${team.id}')" ${nextBid()>teamMaxBid(team.id)?'disabled':''}>Bid</button></div></div>`}
 function categoryOrderEditor(){return `<div>${CATS.map((c,i)=>`<div class="category-order"><span><strong>${i+1}</strong></span><div class="grow"><strong>${esc(c.name)}</strong><div class="mini">Minimum ${money(c.minimum_bid)}</div></div><button class="btn secondary" onclick="moveCat('${c.id}',-1)" ${i===0?'disabled':''}>↑</button><button class="btn secondary" onclick="moveCat('${c.id}',1)" ${i===CATS.length-1?'disabled':''}>↓</button></div>`).join('')}</div>`}
 async function moveCat(id,dir){if(S?.status==='live')return alert('Category order cannot be changed after auction starts.');const i=CATS.findIndex(c=>c.id===id),j=i+dir;if(i<0||j<0||j>=CATS.length)return;[CATS[i],CATS[j]]=[CATS[j],CATS[i]];for(let k=0;k<CATS.length;k++){const {error}=await sb.from('auction_categories').update({auction_order:k+1}).eq('id',CATS[k].id);if(error)return alert(error.message)}render()}
 async function startAuction(){if(!confirm('Start the category-wise auction? Players will be randomly shuffled within each category.'))return;const {data,error}=await sb.rpc('start_live_auction',{p_tournament_id:T.id});if(error)return alert(error.message);const {data:s}=await sb.from('auction_sessions').select('*').eq('id',data).single();S=s;await loadWallets();render();subscribe()}
-async function loadWallets(){const {data,error}=await sb.from('auction_team_wallets').select('*').eq('tournament_id',T.id);if(error)return;for(const w of data||[]){const el=$('purse-'+w.team_id);if(el)el.textContent=money(w.remaining_purse)}}
-async function captainFallback(teamId){const val=Number($('bid-'+teamId).value);if(!val)return;const {error}=await sb.rpc('place_live_auction_bid',{p_tournament_id:T.id,p_team_id:teamId,p_amount:val,p_source:'admin'});if(error)return alert(error.message);await refreshSession()}
+async function loadWallets(){const {data,error}=await sb.from('auction_team_wallets').select('*').eq('tournament_id',T.id);if(error)return;WALLETS=data||[];for(const w of WALLETS){const el=$('purse-'+w.team_id);if(el)el.textContent=money(w.remaining_purse);const max=teamMaxBid(w.team_id);const ml=$('maxbid-'+w.team_id);if(ml)ml.textContent='Maximum bid: '+money(max);const inp=$('bid-'+w.team_id);if(inp){inp.max=max;inp.disabled=nextBid()>max;const btn=inp.nextElementSibling;if(btn)btn.disabled=nextBid()>max;}}updateAdminMaxBid()}
+async function captainFallback(teamId){const val=Number($('bid-'+teamId).value);if(!val)return;if(val>teamMaxBid(teamId))return alert('Maximum bid for this team is '+money(teamMaxBid(teamId))+'.');const {error}=await sb.rpc('place_live_auction_bid',{p_tournament_id:T.id,p_team_id:teamId,p_amount:val,p_source:'admin'});if(error)return alert(error.message);await refreshSession()}
 async function adminBid(){
  const val=Number($('adminBid').value),team=$('adminTeam').value;
  if(!Number.isFinite(val)||val<=0)return alert('Enter a valid bid amount greater than zero.');
+ if(val>teamMaxBid(team))return alert('Maximum bid for this team is '+money(teamMaxBid(team))+'. This reserves minimum bids for remaining squad slots.');
  const teamName=TEAMS.find(t=>t.id===team)?.name||'selected team';
  const current=Number(S?.current_bid||0);
  const currentTeam=TEAMS.find(t=>t.id===S?.leading_team_id)?.name||'No leading team';

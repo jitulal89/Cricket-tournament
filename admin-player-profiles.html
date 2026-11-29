@@ -12,7 +12,7 @@ async function load(){
  try{
   T=await getTournament(qs('slug'));
   const {data,error}=await sb.from('player_registrations')
-   .select('id,player_id,status,players(id,full_name,display_name,phone,playing_role,profile_photo_url,batting_style,bowling_style,cricheroes_matches,cricheroes_runs,cricheroes_wickets,cricheroes_strike_rate,cricheroes_economy,cricheroes_profile_url)')
+   .select('id,player_id,status,players(id,full_name,display_name,phone,playing_role,profile_photo_url,batting_style,bowling_style,cricheroes_matches,cricheroes_runs,cricheroes_wickets,cricheroes_strike_rate,cricheroes_economy,cricheroes_profile_url,player_rating)')
    .eq('tournament_id',T.id).eq('status','approved').order('registered_at',{ascending:true});
   if(error)throw error;
   REGS=(data||[]).filter(r=>r.players);
@@ -33,13 +33,13 @@ function render(){
 function renderList(){
  const q=($('searchPlayer')?.value||'').toLowerCase();
  const rows=REGS.filter(r=>{const p=r.players;return (p.display_name||p.full_name||'').toLowerCase().includes(q)|| (p.phone||'').includes(q)});
- $('playerList').innerHTML=rows.map(r=>`<button class="btn secondary" style="width:100%;text-align:left;margin:4px 0" onclick="selectPlayer('${r.player_id}')">${esc(r.players.display_name||r.players.full_name)}<br><small>${esc(r.players.playing_role||'Player')} · ${esc(r.players.phone||'')}</small></button>`).join('')||'<p class="muted">No approved players found.</p>';
+ $('playerList').innerHTML=rows.map(r=>`<button class="btn secondary" style="width:100%;text-align:left;margin:4px 0" onclick="selectPlayer('${r.player_id}')">${esc(r.players.display_name||r.players.full_name)}<br><small>${esc(r.players.playing_role||'Player')} · Player Rated: ${esc(r.players.player_rating||'Not rated')} · ${esc(r.players.phone||'')}</small></button>`).join('')||'<p class="muted">No approved players found.</p>';
 }
 function filterPlayers(){renderList()}
 function selectPlayer(id){CURRENT=REGS.find(r=>r.player_id===id)?.players;if(!CURRENT)return;renderEditor()}
 function renderEditor(){
  const p=CURRENT;
- $('editor').innerHTML=`<div class="row between"><div><h2>${esc(p.full_name)}</h2><p class="muted">Edit profile and performance stats</p></div>${p.profile_photo_url?`<img src="${esc(p.profile_photo_url)}" class="player-photo" alt="">`:'<div class="player-photo placeholder">🏏</div>'}</div>
+ $('editor').innerHTML=`<div class="row between"><div><h2>${esc(p.full_name)}</h2><p class="muted">Player Rated: <strong>${esc(p.player_rating||'Not rated')}</strong> · Edit profile and performance stats</p></div>${p.profile_photo_url?`<img src="${esc(p.profile_photo_url)}" class="player-photo" alt="">`:'<div class="player-photo placeholder">🏏</div>'}</div>
  <div id="saveMsg"></div>
  <div class="grid section">
   <div><label>Display name</label><input id="display_name" value="${esc(p.display_name||'')}"></div>
