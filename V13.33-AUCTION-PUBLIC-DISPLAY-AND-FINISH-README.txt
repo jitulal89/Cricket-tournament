@@ -1,0 +1,19 @@
+V13.33 – Public Auction Display + Finish Auction
+
+Fixes
+1. Public sold-player names, current player name, and captain names now use the public registered-player RPC data instead of direct public SELECTs from players. This avoids generic "Player" fallbacks caused by public RLS.
+2. Public unsold player list is loaded during the live auction as well as after completion.
+3. Public team purse display falls back to auction_settings.starting_purse and calculates remaining purse from recorded auction_squad purchases when wallet purse data is absent/zero.
+4. Admin Live Auction page adds a Finish Auction button. It asks for confirmation and calls admin_finish_live_auction. The SQL function requires admin access, closes the live auction, and marks remaining pending/live players unsold.
+
+Deploy
+1. Replace public-auction.html and admin-auction.html in the GitHub Pages project root.
+2. In Supabase SQL Editor, run V13.33-ADMIN-FINISH-AUCTION.sql.
+3. Commit and push the changed HTML files to GitHub Pages.
+4. Hard-refresh the public page on mobile (or open it in a private tab) after Pages deploys.
+
+Notes
+- No change to the existing bid/sell/mark-unsold functions.
+- Finishing the auction is irreversible from this button; remaining queued/current players are marked unsold and can be re-auctioned using the existing admin re-auction feature.
+- Public player name/rating details rely on the existing get_public_registered_players RPC from the V13.30 migration, and unsold references rely on get_public_auction_unsold_players from V13.26.
+- Validation performed: inline JavaScript syntax checks and source-level checks. Live Supabase execution and browser testing require deployment to the user's Supabase/GitHub Pages environment.

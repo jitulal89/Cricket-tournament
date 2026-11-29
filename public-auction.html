@@ -57,17 +57,12 @@ async function refresh(){
   const [teamRes,squadRes,walletRes]=await Promise.all([
    sb.from('teams').select('id,name,captain_id').eq('tournament_id',T.id).order('name'),
    sb.from('auction_squad').select('player_id,team_id,purchase_price,created_at').eq('tournament_id',T.id).order('created_at',{ascending:false}),
-   sb.from('auction_team_wallets').select('team_id,starting_purse,remaining_purse').eq('tournament_id',T.id)
+   sb.rpc('get_public_auction_team_wallets',{p_tournament_id:T.id})
   ]);
   for(const r of [teamRes,squadRes,walletRes])if(r.error)throw r.error;
   let teams=teamRes.data||[];
-  const captainIds=[...new Set(teams.map(t=>t.captain_id).filter(Boolean))];
-  if(captainIds.length){
-   const captainsRes=await sb.from('players').select('id,full_name,display_name').in('id',captainIds);
-   if(captainsRes.error)throw captainsRes.error;
-   const captainMap=new Map((captainsRes.data||[]).map(p=>[p.id,p.display_name||p.full_name||'']));
-   teams=teams.map(t=>({...t,captain_name:captainMap.get(t.captain_id)||''}));
-  }
+  const publicPlayerMap=new Map(REGISTERED_PUBLIC.map(p=>[p.id,p]));
+  teams=teams.map(t=>({...t,captain_name:publicPlayerMap.get(t.captain_id)?.display_name||publicPlayerMap.get(t.captain_id)?.full_name||''}));
   const sold=squadRes.data||[],wallets=walletRes.data||[];
   const soldIds=new Set(sold.map(x=>x.player_id));
   let current=null,cat=null,remainingPlayers=[],unsoldPlayers=[];
@@ -90,42 +85,31 @@ async function refresh(){
   if(currentPlayerId){
    if(!currentRegistration){
     const rRes=await sb.from('player_registrations').select('id,player_id,auction_category_id').eq('tournament_id',T.id).eq('player_id',currentPlayerId).eq('status','approved').maybeSingle();
-    if(rRes.error)throw rRes.error;
-    currentRegistration=rRes.data;
+    if(rRes.error)throw rRes.error;currentRegistration=rRes.data;
    }
-   const pRes=await sb.from('players').select('id,full_name,display_name,playing_role,profile_photo_url,batting_style,bowling_style,player_rating,cricheroes_matches,cricheroes_runs,cricheroes_wickets,cricheroes_strike_rate,cricheroes_economy,cricheroes_profile_url').eq('id',currentPlayerId).maybeSingle();
-   if(pRes.error)throw pRes.error;
-   current=pRes.data;
+   current=publicPlayerMap.get(currentPlayerId)||null;
    const categoryId=currentRegistration?.auction_category_id||sessionCategoryId;
    if(categoryId){const c=await sb.from('auction_categories').select('id,name,minimum_bid').eq('id',categoryId).maybeSingle();if(c.error)throw c.error;cat=c.data}
   }
-  // Unsold players are returned by a narrow, read-only RPC so the public page
-  // does not need broad access to auction_players.
-  if(S?.status==='completed'){
-   const ur=await sb.rpc('get_public_auction_unsold_players',{p_tournament_id:T.id});
-   if(ur.error)throw ur.error;
-   const urows=ur.data||[],regIds=[...new Set(urows.map(x=>x.player_registration_id).filter(Boolean))];
-   if(regIds.length){
-    const rr=await sb.from('player_registrations').select('id,player_id').eq('tournament_id',T.id).in('id',regIds);
-    if(rr.error)throw rr.error;
-    const ids=[...new Set((rr.data||[]).map(x=>x.player_id).filter(Boolean))];
-    if(ids.length){const pp=await sb.from('players').select('id,full_name,display_name,playing_role,profile_photo_url,batting_style,bowling_style,player_rating,cricheroes_matches,cricheroes_runs,cricheroes_wickets,cricheroes_strike_rate,cricheroes_economy,cricheroes_profile_url').in('id',ids);if(pp.error)throw pp.error;unsoldPlayers=pp.data||[]}
-   }
-  }else if(S?.status==='live'&&currentRegistration?.auction_category_id){
+  // Resolve unsold status through the public RPC and map player details from the
+  // already-authorized public registered-player RPC (no direct players SELECT).
+  const ur=await sb.rpc('get_public_auction_unsold_players',{p_tournament_id:T.id});
+  if(ur.error)throw ur.error;
+  const unsoldRegIds=new Set((ur.data||[]).map(x=>x.player_registration_id).filter(Boolean));
+  const unsoldRegRows=unsoldRegIds.size?await sb.from('player_registrations').select('id,player_id').eq('tournament_id',T.id).in('id',[...unsoldRegIds]):{data:[],error:null};
+  if(unsoldRegRows.error)throw unsoldRegRows.error;
+  const unsoldPlayerIds=new Set((unsoldRegRows.data||[]).map(x=>x.player_id).filter(Boolean));
+  unsoldPlayers=REGISTERED_PUBLIC.filter(p=>unsoldPlayerIds.has(p.id));
+  if(S?.status==='live'&&currentRegistration?.auction_category_id){
    const categoryId=currentRegistration.auction_category_id;
    let queue=Array.isArray(S.category_queues?.[categoryId])?S.category_queues[categoryId]:[];
    if(!queue.length){const rr=await sb.from('player_registrations').select('player_id').eq('tournament_id',T.id).eq('status','approved').eq('auction_category_id',categoryId).eq('is_captain',false);if(rr.error)throw rr.error;queue=(rr.data||[]).map(x=>x.player_id).filter(Boolean)}
-   const unsoldRes=await sb.rpc('get_public_auction_unsold_players',{p_tournament_id:T.id});
-   if(unsoldRes.error)throw unsoldRes.error;
-   const uregIds=[...new Set((unsoldRes.data||[]).map(x=>x.player_registration_id).filter(Boolean))];let unsoldIds=[];
-   if(uregIds.length){const rr=await sb.from('player_registrations').select('id,player_id').eq('tournament_id',T.id).in('id',uregIds);if(rr.error)throw rr.error;unsoldIds=(rr.data||[]).map(x=>x.player_id).filter(Boolean)}
-   const exclude=new Set([...soldIds,...unsoldIds,currentPlayerId].filter(Boolean));
+   const exclude=new Set([...soldIds,...unsoldPlayerIds,currentPlayerId].filter(Boolean));
    const remainingIds=[...new Set(queue)].filter(id=>!exclude.has(id));
-   if(remainingIds.length){const pp=await sb.from('players').select('id,full_name,display_name,playing_role,profile_photo_url,batting_style,bowling_style,player_rating,cricheroes_matches,cricheroes_runs,cricheroes_wickets,cricheroes_strike_rate,cricheroes_economy,cricheroes_profile_url').in('id',remainingIds);if(pp.error)throw pp.error;const map=new Map((pp.data||[]).map(p=>[p.id,p]));remainingPlayers=remainingIds.map(id=>map.get(id)).filter(Boolean)}
+   remainingPlayers=REGISTERED_PUBLIC.filter(p=>remainingIds.includes(p.id));
   }
-  const allPlayerIds=[...new Set([...soldIds,...(current?[current.id]:[]),...remainingPlayers.map(p=>p.id),...unsoldPlayers.map(p=>p.id)])];
-  let playerRows=[];
-  if(allPlayerIds.length){const pp=await sb.from('players').select('id,full_name,display_name,playing_role,profile_photo_url,player_rating').in('id',allPlayerIds);if(pp.error)throw pp.error;playerRows=pp.data||[]}
+  const allPlayerIds=new Set([...soldIds,...(current?[current.id]:[]),...remainingPlayers.map(p=>p.id),...unsoldPlayers.map(p=>p.id)]);
+  const playerRows=REGISTERED_PUBLIC.filter(p=>allPlayerIds.has(p.id));
   render({teams,current,cat,sold,soldPlayers:playerRows,wallets,remainingPlayers,unsoldPlayers});
  }catch(e){
   const errorEl=$('refreshError');
@@ -152,7 +136,7 @@ function render(d){
  const stateText=status==='live'?'LIVE NOW':status==='completed'?'AUCTION COMPLETED':status==='ready'?'READY TO START':'NOT STARTED';
  const spentByTeam=new Map(),countByTeam=new Map();
  for(const x of sold){spentByTeam.set(x.team_id,(spentByTeam.get(x.team_id)||0)+Number(x.purchase_price||0));countByTeam.set(x.team_id,(countByTeam.get(x.team_id)||0)+1)}
- const dashboard=`<section class="card spectator-section"><div class="row between"><div><h2>📊 ${status==='completed'?'Team Dashboard':'Auction Dashboard'}</h2><p class="muted">Team purse, purchases and player details</p></div><span class="pill">${sold.length} sold</span></div><div class="dashboard-grid">${teams.map(t=>{const wallet=wallets.find(w=>w.team_id===t.id);const rows=sold.filter(x=>x.team_id===t.id);const spent=spentByTeam.get(t.id)||0;return `<div class="dashboard-team"><div class="row between">${teamHeading(t)}<span class="pill">${rows.length} players</span></div><div class="numbers"><div><b>${money(wallet?.starting_purse||0)}</b><span>Starting purse</span></div><div><b>${money(spent)}</b><span>Spent</span></div><div><b>${money(wallet?.remaining_purse??Math.max(0,Number(wallet?.starting_purse||0)-spent))}</b><span>Remaining</span></div></div><div class="dashboard-roster">${rows.map(x=>{const p=playerMap.get(x.player_id);return `<div class="spectator-player">${playerPhoto(p,'spectator-photo')}<div class="player-info"><div class="player-name">${esc(playerName(p))}</div><div class="player-meta">${esc(p?.playing_role||'Player')}</div><div class="player-meta">Player Rated: ${esc(p?.player_rating||'Not rated')}</div></div><strong>${money(x.purchase_price)}</strong></div>`}).join('')||'<p class="muted">No players purchased yet.</p>'}</div></div>`}).join('')}</div></section>`;
+ const dashboard=`<section class="card spectator-section"><div class="row between"><div><h2>📊 ${status==='completed'?'Team Dashboard':'Auction Dashboard'}</h2><p class="muted">Team purse, purchases and player details</p></div><span class="pill">${sold.length} sold</span></div><div class="dashboard-grid">${teams.map(t=>{const wallet=wallets.find(w=>w.team_id===t.id);const rows=sold.filter(x=>x.team_id===t.id);const spent=spentByTeam.get(t.id)||0;const starting=Number(wallet?.starting_purse||0);const remaining=Number(wallet?.remaining_purse??Math.max(0,starting-spent));return `<div class="dashboard-team"><div class="row between">${teamHeading(t)}<span class="pill">${rows.length} players</span></div><div class="numbers"><div><b>${money(starting)}</b><span>Starting purse</span></div><div><b>${money(spent)}</b><span>Spent</span></div><div><b>${money(remaining)}</b><span>Remaining</span></div></div><div class="dashboard-roster">${rows.map(x=>{const p=playerMap.get(x.player_id);return `<div class="spectator-player">${playerPhoto(p,'spectator-photo')}<div class="player-info"><div class="player-name">${esc(playerName(p))}</div><div class="player-meta">${esc(p?.playing_role||'Player')}</div><div class="player-meta">Player Rated: ${esc(p?.player_rating||'Not rated')}</div></div><strong>${money(x.purchase_price)}</strong></div>`}).join('')||'<p class="muted">No players purchased yet.</p>'}</div></div>`}).join('')}</div></section>`;
  const currentBlock=status==='live'&&current?`<section class="spectator-hero"><div class="live-tag"><span class="live-dot"></span> LIVE AUCTION</div><p style="color:#cbd5e1;margin:14px 0 4px">CURRENT PLAYER · ${esc(cat?.name||'AUCTION')}</p><div class="row" style="align-items:center;gap:18px;flex-wrap:wrap">${playerPhoto(current)}<div style="flex:1;min-width:180px"><h2 style="font-size:clamp(28px,6vw,44px);margin:0">${esc(playerName(current))}</h2><div class="role-badge">${esc((current.playing_role||'Player').replace('_',' '))}</div><div class="player-meta" style="color:#fcd34d;font-weight:700">Player Rated: ${esc(current.player_rating||'Not rated')}</div><p style="color:#cbd5e1">${esc(current.batting_style||'')}${current.bowling_style?' · '+esc(current.bowling_style):''}</p>${current.cricheroes_profile_url?`<a class="profile-link" target="_blank" rel="noopener" href="${esc(current.cricheroes_profile_url)}">CricHeroes Profile ↗</a>`:''}</div></div><div class="spectator-stats"><div><b>${current.cricheroes_matches??'—'}</b><span>Matches</span></div><div><b>${current.cricheroes_runs??'—'}</b><span>Runs</span></div><div><b>${current.cricheroes_wickets??'—'}</b><span>Wickets</span></div><div><b>${current.cricheroes_strike_rate??'—'}</b><span>Strike Rate</span></div><div><b>${current.cricheroes_economy??'—'}</b><span>Economy</span></div></div><div style="color:#cbd5e1">Minimum bid: ${money(cat?.minimum_bid||0)}</div><div class="spectator-bid">${money(S.leading_team_id?S.current_bid:(cat?.minimum_bid??S.current_bid))}</div><div style="font-size:18px">${S.leading_team_id?`Leading team: <strong>${esc(teamName(S.leading_team_id))}</strong>`:'No team has placed a bid yet'}</div></section>`:`<section class="card spectator-section"><h2>${status==='completed'?'🏆 Auction Completed':status==='ready'?'Auction is ready to start':'Auction has not started yet'}</h2><p class="muted">${status==='completed'?'Final team rosters and unsold players are shown below.':'This public page will update automatically when the auction begins.'}</p></section>`;
  const remainingSection=`<section class="card spectator-section"><div class="row between"><div><h2>⏳ Remaining Players in Current Category</h2><p class="muted">Players not yet sold or marked unsold</p></div><span class="pill">${remainingPlayers.length} remaining</span></div><div class="grid">${remainingPlayers.map(p=>`<div class="spectator-player">${playerPhoto(p)}<div class="player-info"><div class="player-name">${esc(playerName(p))}</div>${playerStats(p)}</div></div>`).join('')||'<p class="muted">No remaining players in this category.</p>'}</div></section>`;
  const unsoldSection=`<section class="card spectator-section"><div class="row between"><div><h2>📋 Unsold Players</h2><p class="muted">Players available for a later auction round</p></div><span class="pill">${unsoldPlayers.length} unsold</span></div><div class="grid">${unsoldPlayers.map(p=>`<div class="spectator-player">${playerPhoto(p)}<div class="player-info"><div class="player-name">${esc(playerName(p))}</div>${playerStats(p)}</div></div>`).join('')||'<p class="muted">No unsold players.</p>'}</div></section>`;
@@ -162,7 +146,7 @@ function render(d){
   return;
  }
  if(completed)PUBLIC_TAB='live';
- $('app').innerHTML=`<div class="row between"><div><h1 style="font-size:clamp(26px,5vw,38px)">${esc(T.name)}</h1><p class="muted">Public spectator link · View only</p></div><div class="spectator-controls"><button class="btn secondary" onclick="refresh()">↻ Refresh</button><button class="btn" onclick="shareLink()">🔗 Share</button></div></div>${publicTabs(completed)}<div id="refreshError" class="hint"></div>${completed?dashboard+unsoldSection:currentBlock+dashboard+(status==='live'?remainingSection:'')}<div class="row section"><a class="btn secondary" href="tournament.html?slug=${encodeURIComponent(T.slug)}">← Tournament Home</a>${!completed?`<a class="btn secondary" href="auction-results.html?slug=${encodeURIComponent(T.slug)}">Full Auction Results</a>`:''}</div>`;
+ $('app').innerHTML=`<div class="row between"><div><h1 style="font-size:clamp(26px,5vw,38px)">${esc(T.name)}</h1><p class="muted">Public spectator link · View only</p></div><div class="spectator-controls"><button class="btn secondary" onclick="refresh()">↻ Refresh</button><button class="btn" onclick="shareLink()">🔗 Share</button></div></div>${publicTabs(completed)}<div id="refreshError" class="hint"></div>${completed?dashboard+unsoldSection:currentBlock+dashboard+(status==='live'?remainingSection+unsoldSection:unsoldSection)}<div class="row section"><a class="btn secondary" href="tournament.html?slug=${encodeURIComponent(T.slug)}">← Tournament Home</a>${!completed?`<a class="btn secondary" href="auction-results.html?slug=${encodeURIComponent(T.slug)}">Full Auction Results</a>`:''}</div>`;
 }
 async function shareLink(){
  const url=liveUrl();
