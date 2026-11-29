@@ -15,6 +15,8 @@
 .spectator-team.lead{border:2px solid #16a34a;background:#f0fdf4}
 .spectator-photo{width:116px;height:116px;border-radius:16px;object-fit:cover;background:#e5e7eb}
 @media(max-width:680px){.spectator-photo{width:88px;height:88px}.top{height:auto;min-height:66px;flex-wrap:wrap}}
+
+.spectator-section{margin-top:18px}.spectator-player{display:flex;align-items:center;gap:12px;border:1px solid #e5e7eb;border-radius:14px;padding:12px;background:#fff}.spectator-player .player-info{flex:1;min-width:0}.spectator-player .player-name{font-weight:800;font-size:18px}.spectator-player .player-meta{color:#64748b;font-size:13px}.photo-wrap{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}.spectator-placeholder{display:grid;place-items:center;background:#eef2f7;color:#64748b;font-size:28px;border:1px solid #dbe1e8}.dashboard-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px}.dashboard-team{border:1px solid #e5e7eb;border-radius:16px;padding:14px;background:#fff}.dashboard-team .numbers{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}.dashboard-team .numbers div{background:#f8fafc;border-radius:10px;padding:8px}.dashboard-team .numbers b{display:block;font-size:18px}.dashboard-team .numbers span{font-size:11px;color:#64748b}.dashboard-roster{display:grid;gap:8px}.dashboard-roster .spectator-player{padding:8px}.dashboard-roster .spectator-photo{width:44px;height:44px;border-radius:50%;flex:0 0 44px}.spectator-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.spectator-controls button{white-space:nowrap}
 </style></head><body>
 <header class="top"><div class="brand">🏏 Live Auction – Spectator View</div><nav id="nav" class="nav"></nav></header>
 <main id="app"></main>
@@ -24,73 +26,87 @@ const $=id=>document.getElementById(id);
 const liveUrl=()=>location.href.split('?')[0]+'?slug='+encodeURIComponent(T.slug);
 async function load(){
  await setNav();
- try{T=await getTournament(qs('slug'));if(!T)throw new Error('Tournament not found.');await refresh();subscribe();setInterval(refresh,7000)}
+ try{T=await getTournament(qs('slug'));if(!T)throw new Error('Tournament not found.');await refresh();subscribe();if(!window.PUBLIC_AUCTION_TIMER)window.PUBLIC_AUCTION_TIMER=setInterval(refresh,7000)}
  catch(e){$('app').innerHTML=msg(e.message,'err')}
 }
+function playerPhoto(p,sizeClass='spectator-photo'){
+ const url=p?.profile_photo_url||'';
+ return url?`<span class="photo-wrap"><img class="${sizeClass}" src="${esc(url)}" alt="${esc(p?.display_name||p?.full_name||'Player')}" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'"><span class="${sizeClass} spectator-placeholder" style="display:none">🏏</span></span>`:`<span class="${sizeClass} spectator-placeholder">🏏</span>`;
+}
+function playerName(p){return p?.display_name||p?.full_name||'Player'}
+function playerStats(p){return `<div class="player-meta">${esc(p?.playing_role||'Player')}${p?.batting_style?' · '+esc(p.batting_style):''}${p?.bowling_style?' · '+esc(p.bowling_style):''}</div><div class="player-meta">M ${p?.cricheroes_matches??'—'} · R ${p?.cricheroes_runs??'—'} · W ${p?.cricheroes_wickets??'—'} · SR ${p?.cricheroes_strike_rate??'—'} · Econ ${p?.cricheroes_economy??'—'}</div>`}
 async function refresh(){
  if(!T||REFRESHING)return;REFRESHING=true;
  try{
   const {data:s,error}=await sb.from('auction_sessions').select('*').eq('tournament_id',T.id).maybeSingle();
   if(error)throw error;S=s;
-  const teamRes=await sb.from('teams').select('id,name').eq('tournament_id',T.id).order('name');
-  if(teamRes.error)throw teamRes.error;
-  const teams=teamRes.data||[];
-  let current=null,cat=null;
+  const [teamRes,squadRes,walletRes]=await Promise.all([
+   sb.from('teams').select('id,name').eq('tournament_id',T.id).order('name'),
+   sb.from('auction_squad').select('player_id,team_id,purchase_price,created_at').eq('tournament_id',T.id).order('created_at',{ascending:false}),
+   sb.from('auction_team_wallets').select('team_id,starting_purse,remaining_purse').eq('tournament_id',T.id)
+  ]);
+  for(const r of [teamRes,squadRes,walletRes])if(r.error)throw r.error;
+  const teams=teamRes.data||[],sold=squadRes.data||[],wallets=walletRes.data||[];
+  const soldIds=new Set(sold.map(x=>x.player_id));
+  let current=null,cat=null,remainingPlayers=[],unsoldPlayers=[];
   const currentPlayerId=S?.current_player_id||null;
+  let currentRegistration=null;
   if(currentPlayerId){
    const [pRes,rRes]=await Promise.all([
     sb.from('players').select('id,full_name,display_name,playing_role,profile_photo_url,batting_style,bowling_style,cricheroes_matches,cricheroes_runs,cricheroes_wickets,cricheroes_strike_rate,cricheroes_economy,cricheroes_profile_url').eq('id',currentPlayerId).maybeSingle(),
-    sb.from('player_registrations').select('auction_category_id').eq('tournament_id',T.id).eq('player_id',currentPlayerId).eq('status','approved').maybeSingle()
+    sb.from('player_registrations').select('id,player_id,auction_category_id').eq('tournament_id',T.id).eq('player_id',currentPlayerId).eq('status','approved').maybeSingle()
    ]);
-   if(pRes.error)throw pRes.error;if(rRes.error)throw rRes.error;current=pRes.data;
-   if(rRes.data?.auction_category_id){const c=await sb.from('auction_categories').select('name,minimum_bid').eq('id',rRes.data.auction_category_id).maybeSingle();if(c.error)throw c.error;cat=c.data}
+   if(pRes.error)throw pRes.error;if(rRes.error)throw rRes.error;current=pRes.data;currentRegistration=rRes.data;
+   if(currentRegistration?.auction_category_id){const c=await sb.from('auction_categories').select('id,name,minimum_bid').eq('id',currentRegistration.auction_category_id).maybeSingle();if(c.error)throw c.error;cat=c.data}
   }
-  const soldRes=await sb.from('auction_squad').select('player_id,team_id,purchase_price').eq('tournament_id',T.id).order('created_at',{ascending:false});
-  if(soldRes.error)throw soldRes.error;
-  const sold=soldRes.data||[],pids=[...new Set(sold.map(x=>x.player_id))];
-  let soldPlayers=[];
-  if(pids.length){const p=await sb.from('players').select('id,full_name,display_name').in('id',pids);if(p.error)throw p.error;soldPlayers=p.data||[]}
-  render({teams,current,cat,sold,soldPlayers});
- }catch(e){if(!$('app').innerHTML)$('app').innerHTML=msg(e.message,'err');else $('refreshError').textContent='Refresh issue: '+e.message}
- finally{REFRESHING=false}
+  // Unsold players are returned by a narrow, read-only RPC so the public page
+  // does not need broad access to auction_players.
+  if(S?.status==='completed'){
+   const ur=await sb.rpc('get_public_auction_unsold_players',{p_tournament_id:T.id});
+   if(ur.error)throw ur.error;
+   const urows=ur.data||[],regIds=[...new Set(urows.map(x=>x.player_registration_id).filter(Boolean))];
+   if(regIds.length){
+    const rr=await sb.from('player_registrations').select('id,player_id').eq('tournament_id',T.id).in('id',regIds);
+    if(rr.error)throw rr.error;
+    const ids=[...new Set((rr.data||[]).map(x=>x.player_id).filter(Boolean))];
+    if(ids.length){const pp=await sb.from('players').select('id,full_name,display_name,playing_role,profile_photo_url,batting_style,bowling_style,cricheroes_matches,cricheroes_runs,cricheroes_wickets,cricheroes_strike_rate,cricheroes_economy,cricheroes_profile_url').in('id',ids);if(pp.error)throw pp.error;unsoldPlayers=pp.data||[]}
+   }
+  }else if(S?.status==='live'&&currentRegistration?.auction_category_id){
+   const categoryId=currentRegistration.auction_category_id;
+   let queue=Array.isArray(S.category_queues?.[categoryId])?S.category_queues[categoryId]:[];
+   if(!queue.length){const rr=await sb.from('player_registrations').select('player_id').eq('tournament_id',T.id).eq('status','approved').eq('auction_category_id',categoryId).eq('is_captain',false);if(rr.error)throw rr.error;queue=(rr.data||[]).map(x=>x.player_id).filter(Boolean)}
+   const unsoldRes=await sb.rpc('get_public_auction_unsold_players',{p_tournament_id:T.id});
+   if(unsoldRes.error)throw unsoldRes.error;
+   const uregIds=[...new Set((unsoldRes.data||[]).map(x=>x.player_registration_id).filter(Boolean))];let unsoldIds=[];
+   if(uregIds.length){const rr=await sb.from('player_registrations').select('id,player_id').eq('tournament_id',T.id).in('id',uregIds);if(rr.error)throw rr.error;unsoldIds=(rr.data||[]).map(x=>x.player_id).filter(Boolean)}
+   const exclude=new Set([...soldIds,...unsoldIds,currentPlayerId].filter(Boolean));
+   const remainingIds=[...new Set(queue)].filter(id=>!exclude.has(id));
+   if(remainingIds.length){const pp=await sb.from('players').select('id,full_name,display_name,playing_role,profile_photo_url,batting_style,bowling_style,cricheroes_matches,cricheroes_runs,cricheroes_wickets,cricheroes_strike_rate,cricheroes_economy,cricheroes_profile_url').in('id',remainingIds);if(pp.error)throw pp.error;const map=new Map((pp.data||[]).map(p=>[p.id,p]));remainingPlayers=remainingIds.map(id=>map.get(id)).filter(Boolean)}
+  }
+  const allPlayerIds=[...new Set([...soldIds,...(current?[current.id]:[]),...remainingPlayers.map(p=>p.id),...unsoldPlayers.map(p=>p.id)])];
+  let playerRows=[];
+  if(allPlayerIds.length){const pp=await sb.from('players').select('id,full_name,display_name,playing_role,profile_photo_url').in('id',allPlayerIds);if(pp.error)throw pp.error;playerRows=pp.data||[]}
+  render({teams,current,cat,sold,soldPlayers:playerRows,wallets,remainingPlayers,unsoldPlayers});
+ }catch(e){
+  const errorEl=$('refreshError');
+  if(errorEl)errorEl.textContent='Refresh issue: '+(e?.message||String(e));
+  else $('app').innerHTML=msg('Unable to refresh auction data: '+(e?.message||String(e)),'err');
+ }finally{REFRESHING=false}
 }
 function render(d){
- const {teams,current,cat,sold,soldPlayers}=d;
+ const {teams,current,cat,sold,soldPlayers,wallets,remainingPlayers,unsoldPlayers}=d;
  const teamName=id=>teams.find(t=>t.id===id)?.name||'—';
- const playerName=id=>{const p=soldPlayers.find(x=>x.id===id);return p?.display_name||p?.full_name||'Player'};
+ const playerMap=new Map((soldPlayers||[]).map(p=>[p.id,p]));
  const status=S?.status||'not_started';
- let stateText=status==='live'?'LIVE NOW':status==='completed'?'AUCTION COMPLETED':status==='ready'?'READY TO START':'NOT STARTED';
- let currentBlock='';
- if(status==='live'&&current){
-  currentBlock=`<section class="spectator-hero">
-   <div class="live-tag"><span class="live-dot"></span> LIVE AUCTION</div>
-   <p style="color:#cbd5e1;margin:14px 0 4px">CURRENT PLAYER · ${esc(cat?.name||'AUCTION')}</p>
-   <div class="row" style="align-items:center;gap:18px;flex-wrap:wrap">
-    ${current.profile_photo_url?`<img class="spectator-photo" src="${esc(current.profile_photo_url)}" alt="">`:`<div class="spectator-photo" style="display:grid;place-items:center;font-size:42px">🏏</div>`}
-    <div style="flex:1;min-width:180px"><h2 style="font-size:clamp(28px,6vw,44px);margin:0">${esc(current.display_name||current.full_name)}</h2>
-    <div class="role-badge">${esc((current.playing_role||'').replace('_',' ')||'Player')}</div>
-    <p style="color:#cbd5e1">${esc(current.batting_style||'')} ${current.bowling_style?' · '+esc(current.bowling_style):''}</p>
-    ${current.cricheroes_profile_url?`<a class="profile-link" target="_blank" rel="noopener" href="${esc(current.cricheroes_profile_url)}">CricHeroes Profile ↗</a>`:''}</div>
-   </div>
-   <div class="spectator-stats">
-    <div><b>${current.cricheroes_matches??'—'}</b><span>Matches</span></div><div><b>${current.cricheroes_runs??'—'}</b><span>Runs</span></div>
-    <div><b>${current.cricheroes_wickets??'—'}</b><span>Wickets</span></div><div><b>${current.cricheroes_strike_rate??'—'}</b><span>Strike Rate</span></div>
-    <div><b>${current.cricheroes_economy??'—'}</b><span>Economy</span></div>
-   </div>
-   <div style="color:#cbd5e1">Minimum bid: ${money(cat?.minimum_bid||0)}</div>
-   <div class="spectator-bid">${money(S.leading_team_id?S.current_bid:(cat?.minimum_bid??S.current_bid))}</div>
-   <div style="font-size:18px">${S.leading_team_id?`Leading team: <strong>${esc(teamName(S.leading_team_id))}</strong>`:'No team has placed a bid yet'}</div>
-  </section>`;
- }else{
-  currentBlock=`<section class="card section" style="text-align:center;padding:32px"><div style="font-size:46px">${status==='completed'?'🏆':'🏏'}</div><h2>${status==='completed'?'Auction Completed':status==='ready'?'Auction is ready to start':'Auction has not started yet'}</h2><p class="muted">${status==='completed'?'The final results are shown below.':'Keep this page open. It will update automatically when the auction starts.'}</p></section>`;
- }
- $('app').innerHTML=`<div class="row between"><div><h1 style="font-size:clamp(26px,5vw,38px)">${esc(T.name)}</h1><p class="muted">Public spectator link · View only</p></div><button class="btn" onclick="shareLink()">🔗 Share Live Auction</button></div>
- <div class="row section"><span class="pill ${status==='live'?'green':''}">${esc(stateText)}</span><span class="muted">Auto-refreshes every few seconds</span></div>
- ${currentBlock}
- <div id="refreshError" class="hint"></div>
- <div class="card section"><h2>Teams</h2><div class="grid">${teams.map(t=>`<div class="spectator-team ${S?.leading_team_id===t.id?'lead':''}"><strong>${esc(t.name)}</strong>${S?.leading_team_id===t.id?'<span class="pill green"> LEADING </span>':''}</div>`).join('')||'<p class="muted">Teams will appear here.</p>'}</div></div>
- <div class="card section"><div class="row between"><h2>Players Sold</h2><span class="pill">${sold.length}</span></div><div class="table-wrap"><table class="table"><thead><tr><th>Player</th><th>Team</th><th>Winning Bid</th></tr></thead><tbody>${sold.map(x=>`<tr><td>${esc(playerName(x.player_id))}</td><td>${esc(teamName(x.team_id))}</td><td>${money(x.purchase_price)}</td></tr>`).join('')||'<tr><td colspan="3" class="empty">Sold players will appear here.</td></tr>'}</tbody></table></div></div>
- <div class="row section"><a class="btn secondary" href="tournament.html?slug=${encodeURIComponent(T.slug)}">← Tournament Home</a><a class="btn secondary" href="auction-results.html?slug=${encodeURIComponent(T.slug)}">Full Auction Results</a></div>`;
+ const stateText=status==='live'?'LIVE NOW':status==='completed'?'AUCTION COMPLETED':status==='ready'?'READY TO START':'NOT STARTED';
+ const spentByTeam=new Map(),countByTeam=new Map();
+ for(const x of sold){spentByTeam.set(x.team_id,(spentByTeam.get(x.team_id)||0)+Number(x.purchase_price||0));countByTeam.set(x.team_id,(countByTeam.get(x.team_id)||0)+1)}
+ const dashboard=`<section class="card spectator-section"><div class="row between"><div><h2>📊 ${status==='completed'?'Team Dashboard':'Auction Dashboard'}</h2><p class="muted">Team purse, purchases and player details</p></div><span class="pill">${sold.length} sold</span></div><div class="dashboard-grid">${teams.map(t=>{const wallet=wallets.find(w=>w.team_id===t.id);const rows=sold.filter(x=>x.team_id===t.id);const spent=spentByTeam.get(t.id)||0;return `<div class="dashboard-team"><div class="row between"><h3>${esc(t.name)}</h3><span class="pill">${rows.length} players</span></div><div class="numbers"><div><b>${money(wallet?.starting_purse||0)}</b><span>Starting purse</span></div><div><b>${money(spent)}</b><span>Spent</span></div><div><b>${money(wallet?.remaining_purse??Math.max(0,Number(wallet?.starting_purse||0)-spent))}</b><span>Remaining</span></div></div><div class="dashboard-roster">${rows.map(x=>{const p=playerMap.get(x.player_id);return `<div class="spectator-player">${playerPhoto(p,'spectator-photo')}<div class="player-info"><div class="player-name">${esc(playerName(p))}</div><div class="player-meta">${esc(p?.playing_role||'Player')}</div></div><strong>${money(x.purchase_price)}</strong></div>`}).join('')||'<p class="muted">No players purchased yet.</p>'}</div></div>`}).join('')}</div></section>`;
+ const currentBlock=status==='live'&&current?`<section class="spectator-hero"><div class="live-tag"><span class="live-dot"></span> LIVE AUCTION</div><p style="color:#cbd5e1;margin:14px 0 4px">CURRENT PLAYER · ${esc(cat?.name||'AUCTION')}</p><div class="row" style="align-items:center;gap:18px;flex-wrap:wrap">${playerPhoto(current)}<div style="flex:1;min-width:180px"><h2 style="font-size:clamp(28px,6vw,44px);margin:0">${esc(playerName(current))}</h2><div class="role-badge">${esc((current.playing_role||'Player').replace('_',' '))}</div><p style="color:#cbd5e1">${esc(current.batting_style||'')}${current.bowling_style?' · '+esc(current.bowling_style):''}</p>${current.cricheroes_profile_url?`<a class="profile-link" target="_blank" rel="noopener" href="${esc(current.cricheroes_profile_url)}">CricHeroes Profile ↗</a>`:''}</div></div><div class="spectator-stats"><div><b>${current.cricheroes_matches??'—'}</b><span>Matches</span></div><div><b>${current.cricheroes_runs??'—'}</b><span>Runs</span></div><div><b>${current.cricheroes_wickets??'—'}</b><span>Wickets</span></div><div><b>${current.cricheroes_strike_rate??'—'}</b><span>Strike Rate</span></div><div><b>${current.cricheroes_economy??'—'}</b><span>Economy</span></div></div><div style="color:#cbd5e1">Minimum bid: ${money(cat?.minimum_bid||0)}</div><div class="spectator-bid">${money(S.leading_team_id?S.current_bid:(cat?.minimum_bid??S.current_bid))}</div><div style="font-size:18px">${S.leading_team_id?`Leading team: <strong>${esc(teamName(S.leading_team_id))}</strong>`:'No team has placed a bid yet'}</div></section>`:`<section class="card spectator-section"><h2>${status==='completed'?'🏆 Auction Completed':status==='ready'?'Auction is ready to start':'Auction has not started yet'}</h2><p class="muted">${status==='completed'?'Final team rosters and unsold players are shown below.':'This public page will update automatically when the auction begins.'}</p></section>`;
+ const remainingSection=`<section class="card spectator-section"><div class="row between"><div><h2>⏳ Remaining Players in Current Category</h2><p class="muted">Players not yet sold or marked unsold</p></div><span class="pill">${remainingPlayers.length} remaining</span></div><div class="grid">${remainingPlayers.map(p=>`<div class="spectator-player">${playerPhoto(p)}<div class="player-info"><div class="player-name">${esc(playerName(p))}</div>${playerStats(p)}</div></div>`).join('')||'<p class="muted">No remaining players in this category.</p>'}</div></section>`;
+ const unsoldSection=`<section class="card spectator-section"><div class="row between"><div><h2>📋 Unsold Players</h2><p class="muted">Players available for a later auction round</p></div><span class="pill">${unsoldPlayers.length} unsold</span></div><div class="grid">${unsoldPlayers.map(p=>`<div class="spectator-player">${playerPhoto(p)}<div class="player-info"><div class="player-name">${esc(playerName(p))}</div>${playerStats(p)}</div></div>`).join('')||'<p class="muted">No unsold players.</p>'}</div></section>`;
+ const completed=status==='completed';
+ $('app').innerHTML=`<div class="row between"><div><h1 style="font-size:clamp(26px,5vw,38px)">${esc(T.name)}</h1><p class="muted">Public spectator link · View only</p></div><div class="spectator-controls"><button class="btn secondary" onclick="refresh()">↻ Refresh</button><button class="btn" onclick="shareLink()">🔗 Share</button></div></div><div id="refreshError" class="hint"></div>${completed?dashboard+unsoldSection:currentBlock+dashboard+(status==='live'?remainingSection:'')}<div class="row section"><a class="btn secondary" href="tournament.html?slug=${encodeURIComponent(T.slug)}">← Tournament Home</a>${!completed?`<a class="btn secondary" href="auction-results.html?slug=${encodeURIComponent(T.slug)}">Full Auction Results</a>`:''}</div>`;
 }
 async function shareLink(){
  const url=liveUrl();
@@ -101,7 +117,7 @@ function subscribe(){
  if(CHANNEL)sb.removeChannel(CHANNEL);
  CHANNEL=sb.channel('public-auction-'+T.id)
  .on('postgres_changes',{event:'*',schema:'public',table:'auction_sessions',filter:'tournament_id=eq.'+T.id},refresh)
- .on('postgres_changes',{event:'*',schema:'public',table:'auction_squad',filter:'tournament_id=eq.'+T.id},refresh)
+ .on('postgres_changes',{event:'*',schema:'public',table:'auction_squad',filter:'tournament_id=eq.'+T.id},()=>refresh().catch(()=>{}))
  .subscribe();
 }
 load();
