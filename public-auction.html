@@ -19,7 +19,7 @@
 .spectator-section{margin-top:18px}.spectator-player{display:flex;align-items:center;gap:12px;border:1px solid #e5e7eb;border-radius:14px;padding:12px;background:#fff}.spectator-player .player-info{flex:1;min-width:0}.spectator-player .player-name{font-weight:800;font-size:18px}.spectator-player .player-meta{color:#64748b;font-size:13px}.photo-wrap{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}.spectator-placeholder{display:grid;place-items:center;background:#eef2f7;color:#64748b;font-size:28px;border:1px solid #dbe1e8}.dashboard-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px}.dashboard-team{border:1px solid #e5e7eb;border-radius:16px;padding:14px;background:#fff}.dashboard-team .numbers{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}.dashboard-team .numbers div{background:#f8fafc;border-radius:10px;padding:8px}.dashboard-team .numbers b{display:block;font-size:18px}.dashboard-team .numbers span{font-size:11px;color:#64748b}.dashboard-roster{display:grid;gap:8px}.dashboard-roster .spectator-player{padding:8px}.dashboard-roster .spectator-photo{width:44px;height:44px;border-radius:50%;flex:0 0 44px}.spectator-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.spectator-controls button{white-space:nowrap}
 .public-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
 .public-tabs button.active{background:#2563eb;color:#fff;border-color:#2563eb}
-.captain-inline{display:block;color:#64748b;font-size:12px;font-weight:600;margin-top:3px}
+.captain-inline{display:inline;color:#64748b;font-size:12px;font-weight:600;margin-left:4px}
 .registered-player.captain{border:2px solid #d4a017;background:#fffbeb}
 .captain-tag{display:inline-block;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;border-radius:999px;padding:4px 9px;font-size:12px;font-weight:800;margin-left:6px}
 .registered-player .player-name{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
@@ -146,7 +146,7 @@ function render(d){
  const {teams,current,cat,sold,soldPlayers,wallets,remainingPlayers,unsoldPlayers}=d;
  const teamById=id=>teams.find(t=>t.id===id);
  const teamName=id=>{const t=teamById(id);return t?(t.name+(t.captain_name?' · Captain: '+t.captain_name:'')):'—';};
- const teamHeading=t=>`<h3>${esc(t.name)}${t.captain_name?`<small class="captain-inline">Captain: ${esc(t.captain_name)}</small>`:''}</h3>`;
+ const teamHeading=t=>`<h3>${esc(t.name)}${t.captain_name?` <small class="captain-inline">· Captain: ${esc(t.captain_name)}</small>`:''}</h3>`;
  const playerMap=new Map((soldPlayers||[]).map(p=>[p.id,p]));
  const status=S?.status||'not_started';
  const stateText=status==='live'?'LIVE NOW':status==='completed'?'AUCTION COMPLETED':status==='ready'?'READY TO START':'NOT STARTED';
