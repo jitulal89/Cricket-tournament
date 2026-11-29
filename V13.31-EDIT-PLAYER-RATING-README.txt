@@ -1,0 +1,14 @@
+V13.31 – Edit Player Rating
+
+Change:
+- Admin > Manage Player Profiles now includes a Player Rating dropdown.
+- Admin can change a player's rating to Excellent, Good, Average, New, or Not rated.
+- Rating is saved together with the existing player profile update to players.player_rating.
+- The profile header and player list refresh to show the updated rating.
+
+Deployment:
+1. Replace admin-player-profiles.html in the GitHub Pages project with the file in this ZIP.
+2. No Supabase SQL migration is required; V13.30 already added players.player_rating and its allowed values.
+3. Commit/push the file and refresh the admin page. If cached, hard refresh or open in a private tab.
+
+Only the changed page is included in this ZIP.

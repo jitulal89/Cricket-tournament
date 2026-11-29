@@ -6,7 +6,7 @@
 <main id="app"></main><script src="app.js"></script><script>
 let T=null,REGS=[],CURRENT=null;
 const $=id=>document.getElementById(id);
-const fields=['display_name','playing_role','batting_style','bowling_style','cricheroes_matches','cricheroes_runs','cricheroes_wickets','cricheroes_strike_rate','cricheroes_economy','cricheroes_profile_url'];
+const fields=['display_name','playing_role','player_rating','batting_style','bowling_style','cricheroes_matches','cricheroes_runs','cricheroes_wickets','cricheroes_strike_rate','cricheroes_economy','cricheroes_profile_url'];
 async function load(){
  if(!(await requireAdmin()))return; await setNav();
  try{
@@ -44,6 +44,7 @@ function renderEditor(){
  <div class="grid section">
   <div><label>Display name</label><input id="display_name" value="${esc(p.display_name||'')}"></div>
   <div><label>Playing role</label><select id="playing_role"><option value="">Select role</option>${[['batsman','Batsman'],['bowler','Bowler'],['all_rounder','All-rounder'],['wicket_keeper','Wicket Keeper']].map(([v,l])=>`<option value="${v}" ${p.playing_role===v?'selected':''}>${l}</option>`).join('')}</select></div>
+  <div><label>Player Rating</label><select id="player_rating"><option value="">Not rated</option>${['Excellent','Good','Average','New'].map(v=>`<option value="${v}" ${p.player_rating===v?'selected':''}>${v}</option>`).join('')}</select></div>
   <div><label>Batting style</label><input id="batting_style" value="${esc(p.batting_style||'')}" placeholder="Right-hand / Left-hand"></div>
   <div><label>Bowling style</label><input id="bowling_style" value="${esc(p.bowling_style||'')}" placeholder="Right-arm medium, Off spin..."></div>
  </div>
