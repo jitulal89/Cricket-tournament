@@ -17,11 +17,15 @@
 @media(max-width:680px){.spectator-photo{width:88px;height:88px}.top{height:auto;min-height:66px;flex-wrap:wrap}}
 
 .spectator-section{margin-top:18px}.spectator-player{display:flex;align-items:center;gap:12px;border:1px solid #e5e7eb;border-radius:14px;padding:12px;background:#fff}.spectator-player .player-info{flex:1;min-width:0}.spectator-player .player-name{font-weight:800;font-size:18px}.spectator-player .player-meta{color:#64748b;font-size:13px}.photo-wrap{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}.spectator-placeholder{display:grid;place-items:center;background:#eef2f7;color:#64748b;font-size:28px;border:1px solid #dbe1e8}.dashboard-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px}.dashboard-team{border:1px solid #e5e7eb;border-radius:16px;padding:14px;background:#fff}.dashboard-team .numbers{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}.dashboard-team .numbers div{background:#f8fafc;border-radius:10px;padding:8px}.dashboard-team .numbers b{display:block;font-size:18px}.dashboard-team .numbers span{font-size:11px;color:#64748b}.dashboard-roster{display:grid;gap:8px}.dashboard-roster .spectator-player{padding:8px}.dashboard-roster .spectator-photo{width:44px;height:44px;border-radius:50%;flex:0 0 44px}.spectator-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.spectator-controls button{white-space:nowrap}
+.registered-player.captain{border:2px solid #d4a017;background:#fffbeb}
+.captain-tag{display:inline-block;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;border-radius:999px;padding:4px 9px;font-size:12px;font-weight:800;margin-left:6px}
+.registered-player .player-name{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+
 </style></head><body>
 <header class="top"><div class="brand">🏏 Live Auction – Spectator View</div><nav id="nav" class="nav"></nav></header>
 <main id="app"></main>
 <script src="app.js"></script><script>
-let T=null,S=null,CHANNEL=null,REFRESHING=false;
+let T=null,S=null,CHANNEL=null,REFRESHING=false,REGISTERED_PUBLIC=[];
 const $=id=>document.getElementById(id);
 const liveUrl=()=>location.href.split('?')[0]+'?slug='+encodeURIComponent(T.slug);
 async function load(){
@@ -35,11 +39,18 @@ function playerPhoto(p,sizeClass='spectator-photo'){
 }
 function playerName(p){return p?.display_name||p?.full_name||'Player'}
 function playerStats(p){return `<div class="player-meta">${esc(p?.playing_role||'Player')}${p?.batting_style?' · '+esc(p.batting_style):''}${p?.bowling_style?' · '+esc(p.bowling_style):''}</div><div class="player-meta">M ${p?.cricheroes_matches??'—'} · R ${p?.cricheroes_runs??'—'} · W ${p?.cricheroes_wickets??'—'} · SR ${p?.cricheroes_strike_rate??'—'} · Econ ${p?.cricheroes_economy??'—'}</div>`}
+function registeredPlayersSection(){
+ if(!REGISTERED_PUBLIC.length)return '';
+ return `<section class="card spectator-section"><div class="row between"><div><h2>👥 Registered Players</h2><p class="muted">Approved tournament players · captains highlighted</p></div><span class="pill">${REGISTERED_PUBLIC.length} players</span></div><div class="grid">${REGISTERED_PUBLIC.map(p=>`<div class="spectator-player registered-player ${p.is_captain?'captain':''}">${playerPhoto(p)}<div class="player-info"><div class="player-name">${esc(playerName(p))}${p.is_captain?'<span class="captain-tag">⭐ CAPTAIN</span>':''}</div>${playerStats(p)}</div></div>`).join('')}</div></section>`;
+}
 async function refresh(){
  if(!T||REFRESHING)return;REFRESHING=true;
  try{
   const {data:s,error}=await sb.from('auction_sessions').select('*').eq('tournament_id',T.id).maybeSingle();
   if(error)throw error;S=s;
+  const publicRegRes=await sb.rpc('get_public_registered_players',{p_tournament_id:T.id});
+  if(publicRegRes.error)throw publicRegRes.error;
+  REGISTERED_PUBLIC=publicRegRes.data||[];
   const [teamRes,squadRes,walletRes]=await Promise.all([
    sb.from('teams').select('id,name').eq('tournament_id',T.id).order('name'),
    sb.from('auction_squad').select('player_id,team_id,purchase_price,created_at').eq('tournament_id',T.id).order('created_at',{ascending:false}),
@@ -106,7 +117,7 @@ function render(d){
  const remainingSection=`<section class="card spectator-section"><div class="row between"><div><h2>⏳ Remaining Players in Current Category</h2><p class="muted">Players not yet sold or marked unsold</p></div><span class="pill">${remainingPlayers.length} remaining</span></div><div class="grid">${remainingPlayers.map(p=>`<div class="spectator-player">${playerPhoto(p)}<div class="player-info"><div class="player-name">${esc(playerName(p))}</div>${playerStats(p)}</div></div>`).join('')||'<p class="muted">No remaining players in this category.</p>'}</div></section>`;
  const unsoldSection=`<section class="card spectator-section"><div class="row between"><div><h2>📋 Unsold Players</h2><p class="muted">Players available for a later auction round</p></div><span class="pill">${unsoldPlayers.length} unsold</span></div><div class="grid">${unsoldPlayers.map(p=>`<div class="spectator-player">${playerPhoto(p)}<div class="player-info"><div class="player-name">${esc(playerName(p))}</div>${playerStats(p)}</div></div>`).join('')||'<p class="muted">No unsold players.</p>'}</div></section>`;
  const completed=status==='completed';
- $('app').innerHTML=`<div class="row between"><div><h1 style="font-size:clamp(26px,5vw,38px)">${esc(T.name)}</h1><p class="muted">Public spectator link · View only</p></div><div class="spectator-controls"><button class="btn secondary" onclick="refresh()">↻ Refresh</button><button class="btn" onclick="shareLink()">🔗 Share</button></div></div><div id="refreshError" class="hint"></div>${completed?dashboard+unsoldSection:currentBlock+dashboard+(status==='live'?remainingSection:'')}<div class="row section"><a class="btn secondary" href="tournament.html?slug=${encodeURIComponent(T.slug)}">← Tournament Home</a>${!completed?`<a class="btn secondary" href="auction-results.html?slug=${encodeURIComponent(T.slug)}">Full Auction Results</a>`:''}</div>`;
+ $('app').innerHTML=`<div class="row between"><div><h1 style="font-size:clamp(26px,5vw,38px)">${esc(T.name)}</h1><p class="muted">Public spectator link · View only</p></div><div class="spectator-controls"><button class="btn secondary" onclick="refresh()">↻ Refresh</button><button class="btn" onclick="shareLink()">🔗 Share</button></div></div><div id="refreshError" class="hint"></div>${completed?dashboard+unsoldSection:registeredPlayersSection()+currentBlock+dashboard+(status==='live'?remainingSection:'')}<div class="row section"><a class="btn secondary" href="tournament.html?slug=${encodeURIComponent(T.slug)}">← Tournament Home</a>${!completed?`<a class="btn secondary" href="auction-results.html?slug=${encodeURIComponent(T.slug)}">Full Auction Results</a>`:''}</div>`;
 }
 async function shareLink(){
  const url=liveUrl();
