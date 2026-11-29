@@ -1,7 +1,7 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Manage Player Profiles</title><link rel="stylesheet" href="styles.css">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script></head>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script></head>
 <body><header class="top"><div class="brand">🏏 Player Profiles & Stats</div><nav id="nav" class="nav"></nav></header>
 <main id="app"></main><script src="app.js"></script><script>
 let T=null,REGS=[],CURRENT=null;
@@ -21,6 +21,13 @@ async function load(){
 }
 function render(){
  $('app').innerHTML=`<div class="row between"><div><h1 style="font-size:34px">Manage Player Profiles</h1><p class="muted">${esc(T.name)} · Update player details and auction statistics</p></div><div class="row"><a class="btn" href="admin-player-bulk-upload.html?slug=${encodeURIComponent(T.slug)}">📥 Bulk Upload Excel</a><a class="btn secondary" href="admin-tournament.html?slug=${encodeURIComponent(T.slug)}">← Tournament</a></div></div>
+ <section class="card section" id="ratingImportCard">
+  <h2>📊 Bulk Update Player Ratings</h2>
+  <p class="muted">Upload the Excel template using only <strong>Mobile Number</strong> and <strong>Player Rating</strong>. It matches players registered in this tournament by their registered mobile number.</p>
+  <div class="row"><a class="btn secondary" href="player-rating-bulk-update-template.xlsx" download>Download Excel Template</a><input id="ratingFile" type="file" accept=".xlsx,.xls" style="max-width:360px;margin:0" onchange="readRatingFile()"></div>
+  <div id="ratingImportMsg" class="section"></div><div id="ratingImportPreview"></div>
+  <div class="row section"><button id="applyRatingImportBtn" class="btn success" onclick="applyRatingImport()" disabled>Update Ratings</button><button class="btn secondary" onclick="clearRatingImport()">Clear File</button></div>
+ </section>
  <div class="grid section" style="grid-template-columns:minmax(220px,1fr) 2fr;align-items:start">
   <div class="card"><h2>Approved Players</h2><p class="muted">Select a player to edit the information shown to captains during the live auction.</p>
    <input id="searchPlayer" placeholder="Search player..." oninput="filterPlayers()">
@@ -92,5 +99,84 @@ async function savePlayer(){
   $('saveMsg').innerHTML=msg('Player information saved successfully.');
  }catch(e){m.innerHTML=msg(e.message,'err')}
 }
+let RATING_IMPORT=[];
+const ALLOWED_RATINGS=['Excellent','Good','Average','New','Not rated'];
+function phoneKey(value){
+ const digits=String(value??'').trim().replace(/\D/g,'');
+ if(digits.length<10)return '';
+ return digits.length>10?digits.slice(-10):digits;
+}
+function ratingCanonical(value){
+ const v=String(value??'').trim().toLowerCase();
+ if(v==='not rated'||v==='not rated (blank)'||v==='')return 'Not rated';
+ return ALLOWED_RATINGS.find(x=>x.toLowerCase()===v)||'';
+}
+function clearRatingImport(){
+ RATING_IMPORT=[];$('ratingFile').value='';$('ratingImportPreview').innerHTML='';$('ratingImportMsg').innerHTML='';$('applyRatingImportBtn').disabled=true;
+}
+async function readRatingFile(){
+ const file=$('ratingFile').files[0];RATING_IMPORT=[];$('applyRatingImportBtn').disabled=true;$('ratingImportPreview').innerHTML='';$('ratingImportMsg').innerHTML='';
+ if(!file)return;
+ try{
+  if(!window.XLSX)throw new Error('Excel reader could not load. Refresh the page and try again.');
+  const bytes=await file.arrayBuffer();const workbook=XLSX.read(bytes,{type:'array',cellText:false,cellDates:false});
+  const sheet=workbook.Sheets['Player Ratings']||workbook.Sheets[workbook.SheetNames[0]];
+  if(!sheet)throw new Error('No worksheet found in the Excel file.');
+  const rows=XLSX.utils.sheet_to_json(sheet,{defval:'',raw:false});
+  if(!rows.length)throw new Error('The worksheet is empty.');
+  const headers=Object.keys(rows[0]);
+  const mobileHeader=headers.find(h=>String(h).trim().toLowerCase()==='mobile number');
+  const ratingHeader=headers.find(h=>String(h).trim().toLowerCase()==='player rating');
+  if(!mobileHeader||!ratingHeader)throw new Error('Required columns not found. Use the template headers: Mobile Number and Player Rating.');
+  const seen=new Set();
+  for(let i=0;i<rows.length;i++){
+   const mobile=String(rows[i][mobileHeader]??'').trim();const rating=ratingCanonical(rows[i][ratingHeader]);
+   if(!mobile&&!String(rows[i][ratingHeader]??'').trim())continue;
+   const key=phoneKey(mobile);
+   let issue='';if(!key)issue='Enter a valid 10-digit mobile number';else if(!rating)issue='Invalid rating';else if(seen.has(key))issue='Duplicate mobile number in Excel';
+   if(key)seen.add(key);
+   RATING_IMPORT.push({mobile,key,rating,issue,row:i+2});
+  }
+  if(!RATING_IMPORT.length)throw new Error('No rating rows found. Fill in mobile number and rating.');
+  const invalid=RATING_IMPORT.filter(r=>r.issue).length;
+  $('ratingImportMsg').innerHTML=msg(`Loaded ${RATING_IMPORT.length} rows. ${invalid?invalid+' row(s) need correction.':'All rows passed basic validation.'}`,invalid?'err':'ok');
+  $('ratingImportPreview').innerHTML=`<div class="table-wrap section"><table><thead><tr><th>Excel Row</th><th>Mobile Number</th><th>Rating</th><th>Status</th></tr></thead><tbody>${RATING_IMPORT.slice(0,30).map(r=>`<tr><td>${r.row}</td><td>${esc(r.mobile)}</td><td>${esc(r.rating||'')}</td><td>${esc(r.issue||'Ready')}</td></tr>`).join('')}</tbody></table></div>${RATING_IMPORT.length>30?`<p class="muted">Showing first 30 of ${RATING_IMPORT.length} rows.</p>`:''}`;
+  $('applyRatingImportBtn').disabled=invalid>0;
+ }catch(e){$('ratingImportMsg').innerHTML=msg(e.message,'err');RATING_IMPORT=[];}
+}
+async function applyRatingImport(){
+ const button=$('applyRatingImportBtn');const m=$('ratingImportMsg');
+ if(!RATING_IMPORT.length||RATING_IMPORT.some(r=>r.issue))return;
+ button.disabled=true;button.textContent='Updating…';m.innerHTML='';
+ try{
+  const {data,error}=await sb.from('player_registrations').select('player_id,players(id,full_name,phone)').eq('tournament_id',T.id);
+  if(error)throw error;
+  const byPhone=new Map();
+  for(const r of data||[]){const p=r.players;if(!p)continue;const key=phoneKey(p.phone);if(!key)continue;
+   if(!byPhone.has(key))byPhone.set(key,new Map());byPhone.get(key).set(p.id,p);
+  }
+  const grouped=new Map();const issues=[];let matched=0;
+  for(const row of RATING_IMPORT){
+   const found=[...(byPhone.get(row.key)?.values()||[])];
+   if(found.length===0){issues.push(`Excel row ${row.row}: mobile ${row.mobile} not found in this tournament.`);continue;}
+   if(found.length>1){issues.push(`Excel row ${row.row}: mobile ${row.mobile} matches multiple players; skipped.`);continue;}
+   const player=found[0];const value=row.rating==='Not rated'?null:row.rating;
+   const groupKey=value===null?'__NULL__':value;
+   if(!grouped.has(groupKey))grouped.set(groupKey,{value,ids:[]});grouped.get(groupKey).ids.push(player.id);matched++;
+  }
+  let updated=0;
+  for(const group of grouped.values()){
+   const ids=[...new Set(group.ids)];
+   const {error:updateError}=await sb.from('players').update({player_rating:group.value}).in('id',ids);
+   if(updateError)throw updateError;updated+=ids.length;
+  }
+  const summary=`Updated ${updated} player rating(s).`+(issues.length?` ${issues.length} row(s) skipped: `+issues.slice(0,8).join(' ')+(issues.length>8?' …':''):'');
+  await load();
+  $('ratingImportMsg').innerHTML=msg(summary,issues.length?'err':'ok');
+  $('ratingImportPreview').innerHTML='';RATING_IMPORT=[];$('ratingFile').value='';
+ }catch(e){m.innerHTML=msg('Import stopped: '+e.message,'err');}
+ finally{button.textContent='Update Ratings';button.disabled=true;}
+}
+
 load();
 </script></body></html>
